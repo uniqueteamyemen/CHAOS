@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 180
     env:
       PYTHONUNBUFFERED: "1"
+      F1_FRED_CACHE_DIR: artifacts/fred_source_cache/chaos-f1-wti-source-intake-46196942194-1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,8 +65,11 @@ jobs:
           import json
           from datetime import date, timedelta
           from pathlib import Path
+          import os
 
-          root = Path("artifacts/fred_source_cache")
+          # download-artifact@v4 extracts the selected artifact under a child
+          # directory named after the artifact, preserving the ZIP internal layout.
+          root = Path(os.environ["F1_FRED_CACHE_DIR"])
           report_path = root / "source_intake_report.json"
           raw_root = root / "raw"
           if not report_path.is_file() or not raw_root.is_dir():
@@ -128,7 +132,7 @@ jobs:
             --start-date 2012-01-01 \
             --end-date 2026-11-28 \
             --expected-eia-issues 776 \
-            --fred-cache-dir artifacts/fred_source_cache \
+            --fred-cache-dir "${F1_FRED_CACHE_DIR}" \
             --output artifacts/f1_wti_panel_pipeline \
             --workers 4
       - name: Upload full panel, raw source evidence, PIT audits, and OOS comparison
