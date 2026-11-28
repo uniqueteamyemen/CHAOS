@@ -12,6 +12,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -40,7 +41,7 @@ class Links(HTMLParser):
         attrs_map = dict(attrs)
         href = attrs_map.get("href")
         if href:
-            self.items.append({"href": html.unescape(href), "text": ""})
+            self.items.append({"href": html.unescape(href), "title": attrs_map.get("title") or "", "text": ""})
 
     def handle_data(self, data: str) -> None:
         if self.items:
@@ -136,64 +137,105 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
     page_bytes = request_bytes(issue["report_url"])
     page = page_bytes.decode("utf-8", "replace")
     raw_page = write_raw(raw_root, f"eia_wpsr/{issue['issue_date']}/issue.html", page_bytes)
-    visible = text_content(page)
+    visible = re.sub(r"\s+", " ", text_content(page).replace("\xa0", " ")).strip()
 
-    # The archive's issue URL is the canonical release-date identity. The data-ending
-    # date is read from the report's own title text when present; it is never inferred
-    # by subtracting seven days.
     data_ending = None
-    release_date = issue["issue_date"]
-    patterns = (
-        r"Data\s+for\s+week\s+ending\s+(.{1,40}?)\s+Release\s+Date\s*[: ]\s*(.{1,40}?)(?:Next\s+Release|Highlights)",
-        r"Week\s+Ending\s*[: ]\s*(.{1,30}?)\s+Release\s+Date\s*[: ]\s*(.{1,30}?)(?:\s{2,}|Next)",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, visible, re.IGNORECASE)
-        if match:
-            data_ending = match.group(1).strip(" ,")
-            break
-
-    # Do not assume Wednesday or a standard release time. This report page may or
-    # may not expose a publication clock; if absent, record date-only precision.
-    release_time_match = re.search(
-        r"(?:released|release)\s+at\s+(\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?))",
+    release_date_text = None
+    heading = re.search(
+        r"Data\s+for\s+week\s+ending\s+(.+?)\s*\|\s*Release\s+Date\s*:\s*(.+?)(?:\s*\||$)",
         visible,
         re.IGNORECASE,
     )
-    release_time = release_time_match.group(1) if release_time_match else None
+    if heading:
+        data_ending = heading.group(1).strip(" ,")
+        release_date_text = heading.group(2).strip(" ,")
+
+    # The WPSR issue page has a publication matrix. The column containing the
+    # Table 4 CSV maps to the explicit release-time header (10:30 a.m. or 1:00 p.m.).
+    # Do not infer a clock time from Wednesday/holiday conventions.
+    parser = Links()
+    parser.feed(page)
+    table_urls: dict[str, str] = {}
+    for item in parser.items:
+        href = item["href"]
+        for table_name in ("table4.csv", "table11.csv"):
+            if href.lower().endswith(table_name):
+                table_urls[table_name] = urljoin(issue["report_url"], href)
+
+    release_time = None
+    release_cell_index = None
+    table4_row = re.search(
+        r"<tr\b[^>]*>(?:(?!</tr>).)*Stocks of Crude Oil(?:(?!</tr>).)*table4\.csv(?:(?!</tr>).)*</tr>",
+        page,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if table4_row:
+        row_html = table4_row.group(0)
+        # In the current EIA matrix: cells 0/1 are row number/title,
+        # cells 2/3 belong to 10:30 a.m., and cell 4 belongs to 1:00 p.m.
+        cells = re.findall(r"<td\b", row_html, re.IGNORECASE)
+        csv_match = re.search(r"<td\b[^>]*>.*?table4\.csv.*?</td>", row_html, re.IGNORECASE | re.DOTALL)
+        if csv_match:
+            release_cell_index = len(re.findall(r"<td\b", row_html[:csv_match.start()], re.IGNORECASE))
+            if release_cell_index in (2, 3):
+                release_time = "10:30 AM"
+            elif release_cell_index == 4:
+                release_time = "1:00 PM"
+
+    release_at_utc = None
+    if release_time:
+        try:
+            date_part = datetime.strptime(issue["issue_date"], "%Y-%m-%d").date()
+            clock = datetime.strptime(release_time, "%I:%M %p").time()
+            local_dt = datetime.combine(date_part, clock, tzinfo=ZoneInfo("America/New_York"))
+            release_at_utc = local_dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        except ValueError:
+            release_at_utc = None
 
     table_rows: dict[str, Any] = {}
     table_hashes: dict[str, Any] = {}
     for table_name in ("table4.csv", "table11.csv"):
-        table_url = urljoin(issue["report_url"], f"csv/{table_name}")
+        table_url = table_urls.get(table_name)
+        if not table_url:
+            table_rows[table_name] = {
+                "status": "NOT_PUBLISHED_IN_THIS_ISSUE",
+                "required": table_name == "table4.csv",
+            }
+            continue
         try:
             body = request_bytes(table_url)
-            if body.lstrip().startswith(b"<html") or b"<!DOCTYPE html" in body[:512].lower():
+            if body.lstrip().startswith(b"<html") or b"<!doctype html" in body[:512].lower():
                 raise ValueError("HTML_RETURNED_INSTEAD_OF_CSV")
             raw = write_raw(raw_root, f"eia_wpsr/{issue['issue_date']}/{table_name}", body)
-            table_hashes[table_name] = raw
+            table_hashes[table_name] = {**raw, "source_url": table_url}
             decoded = body.decode("utf-8-sig", "replace")
             rows = list(csv.reader(decoded.splitlines()))
             nonempty = [row for row in rows if any(cell.strip() for cell in row)]
             table_rows[table_name] = {
                 "status": "READ",
+                "source_url": table_url,
                 "row_count": len(nonempty),
                 "first_rows": nonempty[:6],
                 "header_candidates": nonempty[:4],
+                "raw_file": raw,
             }
         except Exception as exc:
-            table_rows[table_name] = {"status": "FAILED", "reason": str(exc)}
+            table_rows[table_name] = {"status": "FAILED", "reason": str(exc), "source_url": table_url}
+
     return {
         **issue,
         "data_ending_source_text": data_ending,
-        "release_date_source": release_date,
+        "release_date_source_text": release_date_text,
+        "release_date_source": issue["issue_date"],
         "release_time_source_text": release_time,
-        "release_timestamp_status": "EXACT_TIME_FOUND" if release_time else "DATE_ONLY",
+        "release_cell_index": release_cell_index,
+        "available_at": release_at_utc,
+        "available_at_precision": "SECOND" if release_at_utc else "DATE_ONLY",
+        "release_timestamp_status": "EXACT_TIME_FOUND" if release_at_utc else "DATE_ONLY",
         "issue_page_sha256": raw_page["sha256"],
         "tables": table_rows,
         "table_raw_files": table_hashes,
     }
-
 
 def probe_fred(api_key: str | None, observation_start: str, observation_end: str, raw_root: Path) -> dict[str, Any]:
     if not api_key:
@@ -291,8 +333,7 @@ def main() -> int:
         samples = choose_samples(in_range, years)
         sample_results = [parse_eia_issue(issue, raw_root) for issue in samples]
         eia_success = sum(
-            all(item.get("tables", {}).get(table, {}).get("status") == "READ"
-                for table in ("table4.csv", "table11.csv"))
+            item.get("tables", {}).get("table4.csv", {}).get("status") == "READ"
             for item in sample_results
         )
         report["sources"]["eia_wpsr"] = {
@@ -305,7 +346,14 @@ def main() -> int:
                 for year in sorted({int(row["year"]) for row in in_range})
             },
             "sampled_issue_count": len(samples),
-            "sampled_issues_with_both_tables": eia_success,
+            "sampled_issues_with_required_table4": eia_success,
+            "sampled_issues_with_optional_table11": sum(
+                item.get("tables", {}).get("table11.csv", {}).get("status") == "READ"
+                for item in sample_results
+            ),
+            "sampled_issues_with_exact_table4_available_at": sum(
+                item.get("available_at") is not None for item in sample_results
+            ),
             "sampled_issues": sample_results,
             "table4_role": "Weekly crude and petroleum product inventories",
             "table11_role": "Spot prices of crude oil and petroleum products",

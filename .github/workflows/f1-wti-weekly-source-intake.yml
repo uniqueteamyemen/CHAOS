@@ -26,6 +26,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Validate executable and frozen JSON contracts
+        run: |
+          set -euo pipefail
+          python -m py_compile research_pilots/wti_weekly_market_pressure_v1/source_intake_probe.py
+          python -m json.tool research_pilots/wti_weekly_market_pressure_v1/F1_TARGET_CONTRACT_V1.json > /dev/null
+          python -m json.tool research_pilots/wti_weekly_market_pressure_v1/SOURCE_INTAKE_CONTRACT_V1.json > /dev/null
       - name: Run read-only source intake probe
         id: intake
         env:

@@ -19,8 +19,16 @@
         2026
       ],
       "raw_tables": [
-        "table4.csv",
-        "table11.csv"
+        {
+          "name": "table4.csv",
+          "required": true,
+          "role": "Weekly crude and petroleum product inventory levels"
+        },
+        {
+          "name": "table11.csv",
+          "required": false,
+          "role": "Legacy spot-price table; may be absent from newer report formats"
+        }
       ],
       "role": "Weekly crude inventory/supply features and spot-price source reconciliation.",
       "versioning": "One archived report page and its tables per issue/release date.",
