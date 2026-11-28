@@ -63,7 +63,7 @@ jobs:
 
           fetch_artifact 14861808748 6cf04825de2a5e7f6b30f03aad97426fa0392038e84764ee68b52e2f70d5f89c /tmp/c1-inputs/g1-0.zip
           fetch_artifact 14861805478 6f617b240c3c35d68f0295a9e21ebf07e797ff72d3566b984b764491b925c886 /tmp/c1-inputs/g1-1.zip
-          fetch_artifact 14862282819 881c40e34838329c1b809257d9c729c56e5304ab20b015bf1e702951360d49 /tmp/c1-inputs/g1-2.zip
+          fetch_artifact 14862282819 881c40e34838329c1b809257d9c729c56e5304ab20b015bf8b98f656075586d4 /tmp/c1-inputs/g1-2.zip
           fetch_artifact 14860330825 6996d69724f01b1be7ba1660ecc1572e4432802f1aebc21d521e22b58e5a35df /tmp/c1-inputs/g1-3.zip
           unzip -p /tmp/c1-inputs/g1-0.zip shard-0.json > /tmp/c1-inputs/g1-shards/shard-0.json
           unzip -p /tmp/c1-inputs/g1-1.zip shard-1.json > /tmp/c1-inputs/g1-shards/shard-1.json
