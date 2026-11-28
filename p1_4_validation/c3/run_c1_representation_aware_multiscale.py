@@ -658,6 +658,28 @@ def main() -> int:
     detector_path = ROOT / "p1_4_validation" / "c3" / "causal_multiscale_adaptive.py"
     profile_path = ROOT / "p1_4_validation" / "c3" / "causal_multiscale_adaptive_profile_v1.json"
     baseline_metrics = aggregate_baseline_published(baselines)
+    all_cells = [cell for row in series_rows for cell in row["position_cells"].values()]
+    calibration_summary = {
+        "planned_series": 20,
+        "completed_series": len(series_rows),
+        "planned_series_position_cells": 60,
+        "ar_models_ok": sum(cell.get("ar_model_status") == "OK" for cell in all_cells),
+        "c3_development_gate_pass": sum(bool(cell.get("development_calibration", {}).get("c3_dev_gate_pass")) for cell in all_cells),
+        "holdout_kernel_gate_pass": sum(bool(cell.get("holdout_evaluation", {}).get("kernel_holdout_gate_pass")) for cell in all_cells),
+        "kernel_only_threshold_without_c3_pass": sum(
+            cell.get("development_calibration", {}).get("selected_threshold") is None
+            and cell.get("development_calibration", {}).get("kernel_only_threshold_diagnostic") is not None
+            for cell in all_cells
+        ),
+        "series_with_estimable_injection_recall": sum(row["injection_summary"]["recall"] is not None for row in series_rows),
+        "injection_cases_planned": 20 * 18,
+        "injection_cases_evaluated": sum(row["evaluated_injection_cases"] for row in series_rows),
+    }
+    null_trace_count_generated = sum(
+        int(cell.get("development_valid_replicates", 0)) + int(cell.get("development_invalid_replicates", 0))
+        + int(cell.get("holdout_valid_replicates", 0)) + int(cell.get("holdout_invalid_replicates", 0))
+        for cell in all_cells
+    )
     matched = {
         arm: {
             metric: aggregate_matched(series_rows, arm, metric)
@@ -691,6 +713,8 @@ def main() -> int:
         "baseline_run_id": BASELINE_RUN_ID,
         "baseline_commit": BASELINE_COMMIT,
         "baseline_published_metrics": baseline_metrics,
+        "calibration_summary": calibration_summary,
+        "null_trace_count_generated": null_trace_count_generated,
         "matched_case_aggregate": matched,
         "series": series_rows,
         "replay_command": replay,
@@ -762,6 +786,7 @@ def main() -> int:
         "holdout_replicates_per_series_position": REPLICATES,
         "series_count": len(series_rows),
         "null_trace_count_planned": len(series_rows) * len(POSITIONS) * 2 * REPLICATES,
+        "null_trace_count_generated": null_trace_count_generated,
         "threshold_retuning_after_holdout": False,
         "replay_command": replay,
         "sha256": report["sha256"],
