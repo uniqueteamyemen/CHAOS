@@ -1,0 +1,101 @@
+name: CHAOS C1 Representation-Aware Causal MultiScale v2.4 — One Shot
+
+on:
+  push:
+    branches:
+      - experiment/c1-representation-aware-multiscale-v1
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chaos-c1-representation-aware-multiscale-one-shot
+  cancel-in-progress: false
+
+jobs:
+  c1-representation-aware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install frozen CHAOS runtime dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install "numpy==1.26.4" "pandas==2.2.3"
+          python -m pip install -r real_data_stress_pipeline/requirements.txt
+
+      - name: Download and SHA-verify frozen C1 inputs and comparator evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/c1-inputs/g1-shards /tmp/c1-inputs/baseline
+          fetch_artifact() {
+            local artifact_id="$1" digest="$2" output="$3"
+            curl --fail --location --retry 3 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" \
+              -o "$output"
+            echo "$digest  $output" | sha256sum --check
+          }
+
+          fetch_artifact 14857826243 c83f6e960296fbbdb687650a798959f08cb8d98db68de8ca713d7be278e824fe /tmp/c1-inputs/prepared.zip
+          fetch_artifact 14995009654 fa67b9c79e5867a0d799c981903e3a44b9b7b680bb2a844a25dfd2a91bf31e0b /tmp/c1-inputs/cohort-selection.zip
+          unzip -p /tmp/c1-inputs/cohort-selection.zip cohort_selection.json > /tmp/c1-inputs/cohort_selection.json
+          echo "9ad27e0c78e3d851ec9f2c02828eadc15567f84fc1ed8f467588bb7d4f42288b  /tmp/c1-inputs/cohort_selection.json" | sha256sum --check
+
+          fetch_artifact 14861808748 6cf04825de2a5e7f6b30f03aad97426fa0392038e84764ee68b52e2f70d5f89c /tmp/c1-inputs/g1-0.zip
+          fetch_artifact 14861805478 6f617b240c3c35d68f0295a9e21ebf07e797ff72d3566b984b764491b925c886 /tmp/c1-inputs/g1-1.zip
+          fetch_artifact 14862282819 881c40e34838329c1b809257d9c729c56e5304ab20b015bf1e702951360d49 /tmp/c1-inputs/g1-2.zip
+          fetch_artifact 14860330825 6996d69724f01b1be7ba1660ecc1572e4432802f1aebc21d521e22b58e5a35df /tmp/c1-inputs/g1-3.zip
+          unzip -p /tmp/c1-inputs/g1-0.zip shard-0.json > /tmp/c1-inputs/g1-shards/shard-0.json
+          unzip -p /tmp/c1-inputs/g1-1.zip shard-1.json > /tmp/c1-inputs/g1-shards/shard-1.json
+          unzip -p /tmp/c1-inputs/g1-2.zip shard-2.json > /tmp/c1-inputs/g1-shards/shard-2.json
+          unzip -p /tmp/c1-inputs/g1-3.zip shard-3.json > /tmp/c1-inputs/g1-shards/shard-3.json
+
+          echo "9d7877331f19cd46e5fa1dcb3dec9d17e4a67830cbb4509b340dbd28d078971f  /tmp/c1-inputs/g1-shards/shard-0.json" | sha256sum --check
+          echo "3402efc8eddeb9967d60af52c4e43fd92e0b8390ffd3093393b5c55e35fd7ebf  /tmp/c1-inputs/g1-shards/shard-1.json" | sha256sum --check
+          echo "edba4040ff7613ac2f6cb4139d48d280b4064376560d2d91b74b6181b536bd43  /tmp/c1-inputs/g1-shards/shard-2.json" | sha256sum --check
+          echo "03323fb424c16108849c575799a01caa306e05d6a0971d9c5a68d0a2a386a1a5  /tmp/c1-inputs/g1-shards/shard-3.json" | sha256sum --check
+
+          fetch_artifact 15069625741 94ef9bd7b0be3c0ff0632975a6d643cea2798e217d5fef4917e8dbc4dcb815c8 /tmp/c1-inputs/c1-baseline-run-45714251916.zip
+          unzip -q /tmp/c1-inputs/c1-baseline-run-45714251916.zip -d /tmp/c1-inputs/baseline
+
+      - name: Execute the single frozen 20-series C1 multiscale validation
+        run: |
+          set -euo pipefail
+          python p1_4_validation/c3/run_c1_representation_aware_multiscale.py \
+            --prepared-zip /tmp/c1-inputs/prepared.zip \
+            --manifest p1_4_validation/cohort_manifest.json \
+            --protocol p1_4_validation/pilot_protocol.json \
+            --selection-json /tmp/c1-inputs/cohort_selection.json \
+            --g1-shards-dir /tmp/c1-inputs/g1-shards \
+            --baseline-dir /tmp/c1-inputs/baseline \
+            --source-contract p1_4_validation/c3/c1_source_representation_contract_v1.json \
+            --output artifacts/p1_4/c1_representation_aware
+
+      - name: Upload one-shot C1 evidence bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-c1-representation-aware-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
+          if-no-files-found: warn
+          path: artifacts/p1_4/c1_representation_aware/
