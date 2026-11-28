@@ -1,0 +1,130 @@
+{
+  "contract_id": "CHAOS_C1_SOURCE_REPRESENTATION_CONTRACT_V1",
+  "contract_version": "1.0.0",
+  "status": "FROZEN_BEFORE_C1_MULTISCALE_EXECUTION",
+  "purpose": "Declare the transform lineage of values in the frozen C1 prepared series. The detector adapter selects an input interpretation from this declared representation and never infers it from series identifiers.",
+  "source_evidence": {
+    "source_artifact_id": 14857826243,
+    "source_artifact_sha256": "c83f6e960296fbbdb687650a798959f08cb8d98db68de8ca713d7be278e824fe",
+    "source_preparation_run_id": 45244943216,
+    "c1_calibration_run_id": 45707752707,
+    "c1_calibration_commit": "952fa3f2dc724dbeeaaeabfa6d5df620595e9178",
+    "protocol_version": "1.1.9",
+    "protocol_sha256": "d4ce2b84ade5d8662e22b4cdc020f0f39a88566aced3eff1bfefd478b75645e4",
+    "source_family": "World Bank GEM monthly indicator levels",
+    "transformation": "math.log(level_t / level_t_minus_1)",
+    "transformation_verified": "Bit-for-bit reconstruction from the frozen source-level snapshots matched all 20 prepared C1 value vectors.",
+    "representation": "log_return",
+    "derivative_depth": 1
+  },
+  "representation_contract": {
+    "value_field": "values",
+    "supported_types": [
+      "source_level",
+      "log_return",
+      "first_difference"
+    ],
+    "declared_type": "log_return",
+    "meanings": {
+      "source_level": "Raw level observations. The Excursion detector estimates scale from first differences internally.",
+      "log_return": "Already transformed as log(level_t / level_t_minus_1). The Flow detector consumes values directly; no second differencing is allowed.",
+      "first_difference": "Already transformed as x_t - x_(t-1). The Flow detector consumes values directly; no second differencing is allowed."
+    },
+    "mapping": {
+      "source_level": "CausalMultiScaleExcursionDetector",
+      "log_return": "CausalMultiScaleFlowDetector",
+      "first_difference": "CausalMultiScaleFlowDetector"
+    },
+    "fail_closed": true,
+    "series_identifier_must_not_select_representation": true
+  },
+  "frozen_detector_parameters": {
+    "windows": [
+      3,
+      12
+    ],
+    "baseline_points": 24,
+    "guard_points": 2,
+    "initial_quiet_points": 40,
+    "confirm_points": 2,
+    "rearm_quiet_points": 6
+  },
+  "frozen_threshold_grid": [
+    0.5,
+    0.75,
+    1,
+    1.25,
+    1.5,
+    1.75,
+    2,
+    2.5,
+    3,
+    4,
+    5,
+    6,
+    8,
+    10,
+    12,
+    16,
+    20,
+    24,
+    32
+  ],
+  "calibration_contract": {
+    "positions": [
+      0.3,
+      0.5,
+      0.7
+    ],
+    "ar_orders": [
+      1,
+      2,
+      3
+    ],
+    "null_generator": "Frozen P1.4 minimum-AIC AR(1..3) residual-bootstrap implementation.",
+    "development_replicates_per_series_position": 1000,
+    "holdout_replicates_per_series_position": 1000,
+    "minimum_valid_replicates_per_phase": 950,
+    "c3_development_wilson_u95_max": 0.085,
+    "kernel_development_wilson_u95_max": 0.1,
+    "kernel_holdout_wilson_u95_max": 0.1,
+    "threshold_selection": "Select the lowest frozen grid threshold whose Development one-sided Wilson U95 is <= 0.085. Record the <= 0.10 Kernel gate at the same selected threshold. Holdout is evaluation only and must never select or modify a threshold.",
+    "no_holdout_retuning": true,
+    "no_threshold_grid_expansion": true
+  },
+  "injection_contract": {
+    "positions": [
+      0.3,
+      0.5,
+      0.7
+    ],
+    "magnitudes_sigma": [
+      0.5,
+      1,
+      2
+    ],
+    "directions": [
+      -1,
+      1
+    ],
+    "injected_cases_per_series": 18,
+    "original_cases_per_series": 1,
+    "total_cases_per_series": 19,
+    "case_generator": "Frozen p1_4_validation.injection_runner.injection_grid",
+    "scoring": "Frozen p1_4_validation.injection_runner.evaluate_online_hits",
+    "no_lookahead": true
+  },
+  "baseline_comparison": {
+    "source_run_id": 45714251916,
+    "source_commit": "e119f3acd70109bf97b11df8e6e1c1f38e205d4a",
+    "artifact_id": 15069625741,
+    "artifact_sha256": "94ef9bd7b0be3c0ff0632975a6d643cea2798e217d5fef4917e8dbc4dcb815c8",
+    "metrics": [
+      "POST_QUIET_HUBER_MAD",
+      "POST_QUIET_HUBER_BARTLETT",
+      "A_FAST",
+      "A_CONSENSUS"
+    ],
+    "comparison_unit": "Only identical (magnitude_sigma, position_fraction, direction) injection cases that the new detector actually evaluated are included in matched baseline recall."
+  }
+}
