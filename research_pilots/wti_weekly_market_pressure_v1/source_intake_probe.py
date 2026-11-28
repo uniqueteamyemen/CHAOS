@@ -6,6 +6,7 @@ import csv
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import sys
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+from xml.etree import ElementTree as ET
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
@@ -56,7 +58,20 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def safe_request_url(url: str) -> str:
+def redact_diagnostic_text(value: str, secrets: tuple[str, ...] = ()) -> str:
+    """Remove credential material before diagnostics enter logs or artifacts."""
+    for secret in secrets:
+        if secret:
+            value = value.replace(secret, "[REDACTED]")
+    value = re.sub(
+        r"(?i)\b(api_key|apikey|access_token|token)=([^&\s\"'<>]+)",
+        r"\1=[REDACTED]",
+        value,
+    )
+    return value[:500]
+
+
+def safe_request_url(url: str, secrets: tuple[str, ...] = ()) -> str:
     """Return a diagnostic URL with credential-like query parameters redacted."""
     parts = urlsplit(url)
     sensitive_names = {"api_key", "apikey", "key", "token", "access_token"}
@@ -64,12 +79,47 @@ def safe_request_url(url: str) -> str:
         (name, "[REDACTED]" if name.lower() in sensitive_names else value)
         for name, value in parse_qsl(parts.query, keep_blank_values=True)
     ]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    sanitized = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    return redact_diagnostic_text(sanitized, secrets)
 
 
-def request_bytes(url: str, *, timeout: int = 45, retries: int = 4) -> bytes:
+def http_error_message(error: HTTPError, secrets: tuple[str, ...] = ()) -> str:
+    """Extract a bounded, sanitized FRED error message without retaining the response body."""
+    try:
+        body = error.read(8192)
+    except Exception:
+        body = b""
+
+    message = None
+    if body:
+        try:
+            payload = json.loads(body.decode("utf-8", "replace"))
+            if isinstance(payload, dict):
+                message = payload.get("error_message") or payload.get("message")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            try:
+                root = ET.fromstring(body)
+                node = root if root.tag.lower().endswith("error") else root.find(".//error")
+                if node is not None:
+                    message = node.attrib.get("message") or node.findtext("message")
+            except ET.ParseError:
+                message = None
+
+    detail = redact_diagnostic_text(str(message), secrets) if message else redact_diagnostic_text(str(error.reason), secrets)
+    return f"HTTP_ERROR:{error.code}:{detail}"
+
+
+def request_bytes(
+    url: str,
+    *,
+    timeout: int = 45,
+    retries: int = 4,
+    redact_values: tuple[str, ...] = (),
+) -> bytes:
+    """GET bytes; retry only transient transport/server/rate-limit errors."""
     last_error: Exception | None = None
-    for attempt in range(retries):
+    attempts = max(1, retries)
+    for attempt in range(attempts):
         try:
             req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
             with urlopen(req, timeout=timeout) as response:
@@ -77,21 +127,31 @@ def request_bytes(url: str, *, timeout: int = 45, retries: int = 4) -> bytes:
                 if not body:
                     raise ValueError("EMPTY_RESPONSE")
                 return body
-        except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+        except HTTPError as exc:
             last_error = exc
-            if attempt + 1 < retries:
-                time.sleep(min(2 ** attempt, 8))
+            retryable = exc.code in {408, 425, 429} or 500 <= exc.code <= 599
+            if not retryable or attempt + 1 >= attempts:
+                break
+        except (URLError, TimeoutError, ValueError) as exc:
+            last_error = exc
+            if attempt + 1 >= attempts:
+                break
+        if attempt + 1 < attempts:
+            time.sleep(min(2 ** attempt, 8))
+
     if isinstance(last_error, HTTPError):
-        error_summary = f"HTTP_ERROR:{last_error.code}:{last_error.reason}"
+        error_summary = http_error_message(last_error, redact_values)
     elif isinstance(last_error, URLError):
         error_summary = "URL_ERROR"
     elif isinstance(last_error, TimeoutError):
         error_summary = "TIMEOUT"
+    elif isinstance(last_error, ValueError):
+        error_summary = str(last_error)
     else:
         error_summary = type(last_error).__name__ if last_error else "UNKNOWN_ERROR"
-    raise RuntimeError(
-        f"REQUEST_FAILED:{safe_request_url(url)}:{error_summary}"
-    ) from None
+
+    safe_url = safe_request_url(url, redact_values)
+    raise RuntimeError(f"REQUEST_FAILED:{safe_url}:{error_summary}") from None
 
 
 def write_raw(root: Path, rel: str, body: bytes) -> dict[str, Any]:
@@ -102,6 +162,7 @@ def write_raw(root: Path, rel: str, body: bytes) -> dict[str, Any]:
         "path": rel.replace("\\", "/"),
         "size_bytes": len(body),
         "sha256": sha256(body),
+        "retrieved_at_utc": utc_now(),
     }
 
 
@@ -256,6 +317,8 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
             decoded = body.decode("utf-8-sig", "replace")
             rows = list(csv.reader(decoded.splitlines()))
             nonempty = [row for row in rows if any(cell.strip() for cell in row)]
+            if len(nonempty) < 2:
+                raise ValueError("CSV_EMPTY_OR_HEADER_ONLY")
             table_rows[table_name] = {
                 "status": "READ",
                 "source_url": table_url,
@@ -291,60 +354,183 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
             else "RELEASE_DATE_UNVERIFIED"
         ),
         "issue_page_sha256": raw_page["sha256"],
+        "issue_page_raw_file": raw_page,
         "tables": table_rows,
         "table_raw_files": table_hashes,
     }
 
-def probe_fred(api_key: str | None, observation_start: str, observation_end: str, raw_root: Path) -> dict[str, Any]:
-    if not api_key:
+def is_fred_credential_rejection(error_text: str) -> bool:
+    text_value = error_text.lower()
+    credential_markers = ("api_key", "api key", "credential")
+    rejection_markers = ("not registered", "not set", "invalid", "not valid", "unauthorized")
+    return (
+        ("http_error:400" in text_value or "http_error:401" in text_value or "http_error:403" in text_value)
+        and any(marker in text_value for marker in credential_markers)
+        and any(marker in text_value for marker in rejection_markers)
+    )
+
+
+def probe_fred(
+    api_key: str | None,
+    observation_start: str,
+    observation_end: str,
+    raw_root: Path,
+) -> dict[str, Any]:
+    if not api_key or not api_key.strip():
         return {
             "status": "BLOCKED_CREDENTIAL",
             "reason": "FRED_API_KEY secret is not configured",
             "series": {},
         }
+
+    api_key = api_key.strip()
+    if re.fullmatch(r"[a-z0-9]{32}", api_key) is None:
+        return {
+            "status": "BLOCKED_CREDENTIAL_FORMAT",
+            "reason": "FRED_API_KEY must be a 32-character lowercase alphanumeric key",
+            "series": {},
+        }
+
     results: dict[str, Any] = {}
-    for series_id in FRED_SERIES:
+    credential_rejected = False
+    request_rejected = False
+    for index, series_id in enumerate(FRED_SERIES):
         params = {
             "series_id": series_id,
             "api_key": api_key,
             "file_type": "json",
             "observation_start": observation_start,
             "observation_end": observation_end,
+            "sort_order": "asc",
+            "limit": "100000",
+            "offset": "0",
             "output_type": "4",
         }
         url = FRED_ENDPOINT + "?" + urlencode(params)
         try:
-            body = request_bytes(url)
+            body = request_bytes(url, redact_values=(api_key,))
             payload = json.loads(body.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("FRED_RESPONSE_NOT_OBJECT")
             if payload.get("error_code"):
-                raise ValueError(f"FRED_API_ERROR:{payload.get('error_code')}:{payload.get('error_message')}")
-            observations = payload.get("observations", [])
-            rows = [row for row in observations if row.get("value") not in (None, ".", "")]
-            dates = [row.get("date") for row in rows if row.get("date")]
-            vintage_dates = [row.get("realtime_start") for row in rows if row.get("realtime_start")]
-            raw = write_raw(raw_root, f"fred_alfred/{series_id}_output_type_4.json", body)
+                remote_message = redact_diagnostic_text(
+                    str(payload.get("error_message") or "unspecified FRED API error"),
+                    (api_key,),
+                )
+                raise ValueError(f"FRED_API_ERROR:{payload.get('error_code')}:{remote_message}")
+            if str(payload.get("output_type")) != "4":
+                raise ValueError("FRED_OUTPUT_TYPE_MISMATCH:expected_initial_release_output_type_4")
+
+            observations = payload.get("observations")
+            if not isinstance(observations, list) or not observations:
+                raise ValueError("FRED_OBSERVATIONS_EMPTY_OR_MALFORMED")
+
+            reported_count = payload.get("count")
+            if reported_count is not None and int(reported_count) > len(observations):
+                raise ValueError("FRED_RESPONSE_TRUNCATED:pagination_required")
+
+            accepted: list[dict[str, Any]] = []
+            missing_value_count = 0
+            for row_index, row in enumerate(observations):
+                if not isinstance(row, dict):
+                    raise ValueError(f"FRED_OBSERVATION_NOT_OBJECT:row={row_index}")
+                value_text = row.get("value")
+                if value_text in (None, "", "."):
+                    missing_value_count += 1
+                    continue
+
+                observation_date = row.get("date")
+                release_date = row.get("realtime_start") or row.get("realtime_start_date")
+                try:
+                    datetime.strptime(str(observation_date), "%Y-%m-%d")
+                except (TypeError, ValueError):
+                    raise ValueError(f"FRED_INVALID_OBSERVATION_DATE:row={row_index}") from None
+                try:
+                    datetime.strptime(str(release_date), "%Y-%m-%d")
+                except (TypeError, ValueError):
+                    raise ValueError(f"FRED_INITIAL_RELEASE_DATE_MISSING_OR_INVALID:row={row_index}") from None
+
+                try:
+                    numeric_value = float(value_text)
+                except (TypeError, ValueError):
+                    raise ValueError(f"FRED_NON_NUMERIC_VALUE:row={row_index}") from None
+                if not math.isfinite(numeric_value):
+                    raise ValueError(f"FRED_NON_FINITE_VALUE:row={row_index}")
+
+                if not (observation_start <= observation_date <= observation_end):
+                    raise ValueError(f"FRED_OBSERVATION_OUTSIDE_REQUESTED_RANGE:row={row_index}")
+
+                accepted.append(
+                    {
+                        "date": observation_date,
+                        "value": numeric_value,
+                        "initial_release_date": release_date,
+                    }
+                )
+
+            if not accepted:
+                raise ValueError("FRED_NO_VALID_NONMISSING_OBSERVATIONS")
+
+            observation_dates = [row["date"] for row in accepted]
+            if observation_dates != sorted(observation_dates):
+                raise ValueError("FRED_OBSERVATIONS_NOT_SORTED_ASCENDING")
+            if len(set(observation_dates)) != len(observation_dates):
+                raise ValueError("FRED_DUPLICATE_OBSERVATION_DATES")
+
+            vintage_dates = [row["initial_release_date"] for row in accepted]
+            raw = write_raw(
+                raw_root,
+                f"fred_alfred/{series_id}_output_type_4.json",
+                body,
+            )
             results[series_id] = {
                 "status": "READ",
                 "series_id": series_id,
-                "observation_count": len(rows),
-                "first_observation_date": min(dates) if dates else None,
-                "last_observation_date": max(dates) if dates else None,
-                "vintage_date_count": len(set(vintage_dates)),
-                "vintage_date_precision": "DATE",
+                "observation_count": len(accepted),
+                "missing_value_count": missing_value_count,
+                "first_observation_date": observation_dates[0],
+                "last_observation_date": observation_dates[-1],
+                "initial_release_date_count": len(set(vintage_dates)),
+                "initial_release_date_field": "realtime_start",
+                "initial_release_date_precision": "DATE",
+                "realtime_end_expected": False,
+                "realtime_end_reason": "ALFRED output_type=4 intentionally omits the real-time end date for initial-release-only observations.",
                 "available_at_exact_timestamp": False,
                 "output_type": 4,
-                "interpretation": "Initial-release observations; vintage dates are date-precision and are not represented as exact intraday timestamps.",
+                "interpretation": "Initial-release values only; realtime_start is the first-release date. No intraday availability is inferred.",
                 "raw_file": raw,
             }
         except Exception as exc:
-            results[series_id] = {"status": "FAILED", "reason": str(exc)}
-    required = all(results.get(series_id, {}).get("status") == "READ" for series_id in FRED_SERIES)
+            diagnostic = redact_diagnostic_text(str(exc), (api_key,))
+            results[series_id] = {"status": "FAILED", "reason": diagnostic}
+            if is_fred_credential_rejection(diagnostic):
+                credential_rejected = True
+                request_rejected = True
+            elif "HTTP_ERROR:400" in diagnostic or "HTTP_ERROR:401" in diagnostic or "HTTP_ERROR:403" in diagnostic:
+                request_rejected = True
+
+            if request_rejected:
+                for remaining_id in FRED_SERIES[index + 1:]:
+                    results[remaining_id] = {
+                        "status": "SKIPPED_AFTER_HTTP_4XX",
+                        "reason": "The previous FRED request was rejected; further requests were suppressed.",
+                    }
+                break
+
+    if credential_rejected:
+        status = "BLOCKED_CREDENTIAL"
+    elif all(results.get(series_id, {}).get("status") == "READ" for series_id in FRED_SERIES):
+        status = "READ"
+    elif request_rejected:
+        status = "BLOCKED_REQUEST"
+    else:
+        status = "PARTIAL"
+
     return {
-        "status": "READ" if required else "PARTIAL",
+        "status": status,
         "source": "FRED/ALFRED",
         "series": results,
     }
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()

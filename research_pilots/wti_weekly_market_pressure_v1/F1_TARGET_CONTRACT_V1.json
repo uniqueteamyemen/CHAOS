@@ -23,7 +23,7 @@
     "horizon": {
       "count": 4,
       "unit": "weekly_observations",
-      "definition": "Four consecutive weekly WTI close-to-close log returns immediately after the decision anchor week."
+      "definition": "Four consecutive weekly observation-to-observation WTI log returns immediately after the decision anchor week."
     },
     "interpretation_limit": "A market-turbulence proxy, not a verified supply disruption, geopolitical event, causal effect, or directional price forecast."
   },

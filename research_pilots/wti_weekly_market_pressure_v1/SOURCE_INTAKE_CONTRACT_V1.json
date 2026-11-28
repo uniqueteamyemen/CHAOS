@@ -55,8 +55,8 @@
       "endpoint": "https://api.stlouisfed.org/fred/series/observations",
       "output_type": 4,
       "role": "Initial-release WTI target history and macro-financial candidate features.",
-      "rejection_rule": "If the API key is absent, vintage fields are missing, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel.",
-      "vintage_date_semantics": "Preserve realtime_start/realtime_end as date precision. Never coerce a date to midnight or claim intraday availability.",
+      "rejection_rule": "If the API key is absent, fails the documented key format, is rejected by FRED, output_type is not 4, any non-missing observation lacks a valid realtime_start date, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel.",
+      "vintage_date_semantics": "For output_type=4, preserve realtime_start as the initial-release date at date precision. ALFRED intentionally omits realtime_end for this output type; do not require or fabricate it. Never coerce dates to midnight or claim intraday availability.",
       "as_of_admission": "A date-only ALFRED vintage may enter a decision only when decision_date is strictly later than realtime_start; same-date admission is prohibited."
     },
     "gdelt": {
@@ -83,7 +83,9 @@
   "status_semantics": {
     "SOURCE_PREFLIGHT_COMPLETE": "Required EIA and FRED access and version metadata are available for the sampled history.",
     "PARTIAL_SOURCE_ACCESS": "Some sources can be read, but one or more required sources or vintage metadata are absent.",
-    "BLOCKED_CREDENTIAL": "FRED_API_KEY is not present; no latest-only fallback is allowed.",
+    "BLOCKED_CREDENTIAL": "FRED_API_KEY is absent or FRED rejects it; no latest-only fallback is allowed and further series requests are suppressed.",
+    "BLOCKED_CREDENTIAL_FORMAT": "FRED_API_KEY does not match the documented 32-character lowercase alphanumeric format; no FRED request is made.",
+    "BLOCKED_REQUEST": "FRED rejected the request; subsequent series requests are suppressed until the request contract is corrected.",
     "BLOCKED_SOURCE_SEMANTICS": "Source bytes are accessible but release/availability semantics are not sufficient for As-Of admission."
   }
 }
