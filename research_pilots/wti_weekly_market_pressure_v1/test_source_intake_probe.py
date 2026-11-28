@@ -66,7 +66,7 @@ class SourceIntakeProbeTests(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED_CREDENTIAL_FORMAT")
         mocked.assert_not_called()
 
-    def test_output_type_4_accepts_initial_release_date_without_realtime_end(self):
+    def test_output_type_4_accepts_initial_release_date_without_response_realtime_end(self):
         payload = {
             "output_type": 4,
             "count": 2,
@@ -81,8 +81,8 @@ class SourceIntakeProbeTests(unittest.TestCase):
                     result = probe.probe_fred(SECRET, "2012-01-01", "2026-11-28", Path(temp_dir))
         request = mocked.call_args.args[0]
         query = parse_qs(urlsplit(request.full_url).query)
-        self.assertEqual(query["realtime_start"], ["1776-07-04"])
-        self.assertEqual(query["realtime_end"], ["9999-12-31"])
+        self.assertEqual(query["realtime_start"], ["2012-01-01"])
+        self.assertEqual(query["realtime_end"], ["2026-11-28"])
         self.assertEqual(query["output_type"], ["4"])
         self.assertEqual(result["status"], "READ")
         series = result["series"]["WCOILWTICO"]
@@ -118,6 +118,76 @@ class SourceIntakeProbeTests(unittest.TestCase):
         serialized = json.dumps(result)
         self.assertNotIn(SECRET, serialized)
         self.assertEqual(result["series"]["DTWEXBGS"]["status"], "SKIPPED_AFTER_HTTP_4XX")
+
+    def test_fred_vintage_limit_splits_nonoverlapping_windows_and_merges(self):
+        initial_url = probe.FRED_ENDPOINT
+        limit_error_body = json.dumps({
+            "error_code": 400,
+            "error_message": "There are 2501 vintage dates in the specified real-time period: 2012-01-01 to 2012-01-04. This exceeds the maximum number of vintage dates allowed for this file type (2000)."
+        }).encode("utf-8")
+
+        def fake_urlopen(request, timeout=0):
+            query = parse_qs(urlsplit(request.full_url).query)
+            start = query["realtime_start"][0]
+            end = query["realtime_end"][0]
+            if (start, end) == ("2012-01-01", "2012-01-04"):
+                raise HTTPError(request.full_url, 400, "Bad Request", {}, BytesIO(limit_error_body))
+            self.assertIn((start, end), {
+                ("2012-01-01", "2012-01-02"),
+                ("2012-01-03", "2012-01-04"),
+            })
+            release = end
+            observation = start
+            payload = {
+                "output_type": 4,
+                "count": 1,
+                "observations": [{
+                    "date": observation,
+                    "value": "10.5",
+                    "realtime_start": release,
+                }],
+            }
+            return FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(probe, "FRED_SERIES", ("WCOILWTICO",)):
+                with patch.object(probe, "urlopen", side_effect=fake_urlopen) as mocked:
+                    result = probe.probe_fred(
+                        SECRET,
+                        "2012-01-01",
+                        "2012-01-04",
+                        Path(temp_dir),
+                    )
+
+        self.assertEqual(result["status"], "READ")
+        series = result["series"]["WCOILWTICO"]
+        self.assertEqual(series["observation_count"], 2)
+        self.assertEqual(series["realtime_window_count"], 2)
+        self.assertEqual(
+            series["realtime_windows"],
+            [
+                {"start": "2012-01-01", "end": "2012-01-02"},
+                {"start": "2012-01-03", "end": "2012-01-04"},
+            ],
+        )
+        self.assertEqual(mocked.call_count, 3)
+
+    def test_fred_vintage_limit_on_single_day_fails_closed(self):
+        url = probe.FRED_ENDPOINT + "?api_key=" + SECRET
+        message = "There are 2001 vintage dates. This exceeds the maximum number of vintage dates allowed for this file type (2000)."
+        body = json.dumps({"error_code": 400, "error_message": message}).encode("utf-8")
+        error = HTTPError(url, 400, "Bad Request", {}, BytesIO(body))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(probe, "FRED_SERIES", ("WCOILWTICO",)):
+                with patch.object(probe, "urlopen", side_effect=error):
+                    result = probe.probe_fred(
+                        SECRET,
+                        "2012-01-01",
+                        "2012-01-01",
+                        Path(temp_dir),
+                    )
+        self.assertEqual(result["status"], "BLOCKED_REQUEST")
+        self.assertIn("exceeds the maximum", result["series"]["WCOILWTICO"]["reason"])
 
 
 if __name__ == "__main__":

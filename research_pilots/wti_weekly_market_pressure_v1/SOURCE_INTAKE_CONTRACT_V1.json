@@ -55,13 +55,13 @@
       "endpoint": "https://api.stlouisfed.org/fred/series/observations",
       "output_type": 4,
       "realtime_period": {
-        "realtime_start": "1776-07-04",
-        "realtime_end": "9999-12-31",
-        "purpose": "Request the full historical real-time range so output_type=4 returns initial-release observations across the full history; API defaults to today when omitted."
+        "realtime_start": "same as observation_start",
+        "realtime_end": "same as observation_end",
+        "purpose": "Restrict first-release lookup to the target observation range. If a requested real-time window exceeds FRED's 2,000-vintage limit for output_type=4, recursively bisect it into contiguous, nonoverlapping date windows and merge by observation date; never use latest-revised output."
       },
       "role": "Initial-release WTI target history and macro-financial candidate features.",
       "rejection_rule": "If the API key is absent, fails the documented key format, is rejected by FRED, output_type is not 4, any non-missing observation lacks a valid realtime_start date, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel.",
-      "vintage_date_semantics": "For output_type=4, preserve realtime_start as the initial-release date at date precision. ALFRED intentionally omits realtime_end for this output type; do not require or fabricate it. Never coerce dates to midnight or claim intraday availability.",
+      "vintage_date_semantics": "For output_type=4, preserve realtime_start as the initial-release date at date precision. ALFRED intentionally omits realtime_end for this output type; do not require or fabricate it. The query realtime period is restricted to the observation range and split into contiguous nonoverlapping windows if the 2,000-vintage limit is reached. Never coerce dates to midnight or claim intraday availability.",
       "as_of_admission": "A date-only ALFRED vintage may enter a decision only when decision_date is strictly later than realtime_start; same-date admission is prohibited."
     },
     "gdelt": {

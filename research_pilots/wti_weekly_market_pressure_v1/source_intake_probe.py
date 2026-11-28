@@ -11,7 +11,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -25,8 +25,7 @@ from urllib.request import Request, urlopen
 EIA_ARCHIVE = "https://www.eia.gov/petroleum/supply/weekly/archive/"
 EIA_RELEASE_PAGE = "https://www.eia.gov/petroleum/supply/weekly/"
 FRED_ENDPOINT = "https://api.stlouisfed.org/fred/series/observations"
-FRED_REALTIME_START = "1776-07-04"
-FRED_REALTIME_END = "9999-12-31"
+FRED_MAX_VINTAGE_DATES = 2000
 GDELT_LASTUPDATE = "https://data.gdeltproject.org/gdeltv2/lastupdate.txt"
 NOAA_VERSION = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-version.txt"
 SAMPLE_YEARS = (2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026)
@@ -372,6 +371,98 @@ def is_fred_credential_rejection(error_text: str) -> bool:
     )
 
 
+def is_fred_vintage_limit_error(error_text: str) -> bool:
+    text_value = error_text.lower()
+    return (
+        "http_error:400" in text_value
+        and "exceeds the maximum number of vintage dates allowed for this file type" in text_value
+    )
+
+
+def fetch_fred_initial_release_fragments(
+    series_id: str,
+    api_key: str,
+    observation_start: str,
+    observation_end: str,
+) -> list[dict[str, Any]]:
+    """Retrieve output_type=4 over disjoint real-time windows, splitting only on FRED's 2,000-vintage cap."""
+    start_date = date.fromisoformat(observation_start)
+    end_date = date.fromisoformat(observation_end)
+    if start_date > end_date:
+        raise ValueError("FRED_INVALID_REALTIME_WINDOW")
+
+    def fetch_window(window_start: date, window_end: date) -> list[dict[str, Any]]:
+        params = {
+            "series_id": series_id,
+            "api_key": api_key,
+            "file_type": "json",
+            "observation_start": observation_start,
+            "observation_end": observation_end,
+            "realtime_start": window_start.isoformat(),
+            "realtime_end": window_end.isoformat(),
+            "sort_order": "asc",
+            "limit": "100000",
+            "offset": "0",
+            "output_type": "4",
+        }
+        url = FRED_ENDPOINT + "?" + urlencode(params)
+        try:
+            body = request_bytes(url, redact_values=(api_key,))
+        except RuntimeError as exc:
+            diagnostic = redact_diagnostic_text(str(exc), (api_key,))
+            if not is_fred_vintage_limit_error(diagnostic) or window_start >= window_end:
+                raise RuntimeError(diagnostic) from None
+
+            day_span = (window_end - window_start).days
+            left_end = window_start + timedelta(days=day_span // 2)
+            right_start = left_end + timedelta(days=1)
+            if left_end < window_start or right_start > window_end:
+                raise RuntimeError(diagnostic) from None
+
+            left = fetch_window(window_start, left_end)
+            right = fetch_window(right_start, window_end)
+            return left + right
+
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError(f"FRED_INVALID_JSON_RESPONSE:{series_id}:{window_start}:{window_end}") from None
+        if not isinstance(payload, dict):
+            raise ValueError(f"FRED_RESPONSE_NOT_OBJECT:{series_id}")
+        if payload.get("error_code"):
+            remote_message = redact_diagnostic_text(
+                str(payload.get("error_message") or "unspecified FRED API error"),
+                (api_key,),
+            )
+            raise ValueError(f"FRED_API_ERROR:{payload.get('error_code')}:{remote_message}")
+        if str(payload.get("output_type")) != "4":
+            raise ValueError("FRED_OUTPUT_TYPE_MISMATCH:expected_initial_release_output_type_4")
+
+        observations = payload.get("observations")
+        if not isinstance(observations, list):
+            raise ValueError("FRED_OBSERVATIONS_MISSING_OR_MALFORMED")
+        if not observations:
+            return [{
+                "window_start": window_start.isoformat(),
+                "window_end": window_end.isoformat(),
+                "payload": payload,
+                "body": body,
+            }]
+
+        reported_count = payload.get("count")
+        if reported_count is not None and int(reported_count) > len(observations):
+            raise ValueError("FRED_RESPONSE_TRUNCATED:pagination_required")
+
+        return [{
+            "window_start": window_start.isoformat(),
+            "window_end": window_end.isoformat(),
+            "payload": payload,
+            "body": body,
+        }]
+
+    return fetch_window(start_date, end_date)
+
+
 def probe_fred(
     api_key: str | None,
     observation_start: str,
@@ -397,96 +488,78 @@ def probe_fred(
     credential_rejected = False
     request_rejected = False
     for index, series_id in enumerate(FRED_SERIES):
-        params = {
-            "series_id": series_id,
-            "api_key": api_key,
-            "file_type": "json",
-            "observation_start": observation_start,
-            "observation_end": observation_end,
-            "realtime_start": FRED_REALTIME_START,
-            "realtime_end": FRED_REALTIME_END,
-            "sort_order": "asc",
-            "limit": "100000",
-            "offset": "0",
-            "output_type": "4",
-        }
-        url = FRED_ENDPOINT + "?" + urlencode(params)
         try:
-            body = request_bytes(url, redact_values=(api_key,))
-            payload = json.loads(body.decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("FRED_RESPONSE_NOT_OBJECT")
-            if payload.get("error_code"):
-                remote_message = redact_diagnostic_text(
-                    str(payload.get("error_message") or "unspecified FRED API error"),
-                    (api_key,),
-                )
-                raise ValueError(f"FRED_API_ERROR:{payload.get('error_code')}:{remote_message}")
-            if str(payload.get("output_type")) != "4":
-                raise ValueError("FRED_OUTPUT_TYPE_MISMATCH:expected_initial_release_output_type_4")
-
-            observations = payload.get("observations")
-            if not isinstance(observations, list) or not observations:
-                raise ValueError("FRED_OBSERVATIONS_EMPTY_OR_MALFORMED")
-
-            reported_count = payload.get("count")
-            if reported_count is not None and int(reported_count) > len(observations):
-                raise ValueError("FRED_RESPONSE_TRUNCATED:pagination_required")
-
+            fragments = fetch_fred_initial_release_fragments(
+                series_id,
+                api_key,
+                observation_start,
+                observation_end,
+            )
             accepted: list[dict[str, Any]] = []
             missing_value_count = 0
-            for row_index, row in enumerate(observations):
-                if not isinstance(row, dict):
-                    raise ValueError(f"FRED_OBSERVATION_NOT_OBJECT:row={row_index}")
-                value_text = row.get("value")
-                if value_text in (None, "", "."):
-                    missing_value_count += 1
-                    continue
+            raw_files: list[dict[str, Any]] = []
+            for fragment in fragments:
+                window_start = fragment["window_start"]
+                window_end = fragment["window_end"]
+                payload = fragment["payload"]
+                for row_index, row in enumerate(payload.get("observations", [])):
+                    if not isinstance(row, dict):
+                        raise ValueError(f"FRED_OBSERVATION_NOT_OBJECT:row={row_index}")
+                    value_text = row.get("value")
+                    if value_text in (None, "", "."):
+                        missing_value_count += 1
+                        continue
 
-                observation_date = row.get("date")
-                release_date = row.get("realtime_start") or row.get("realtime_start_date")
-                try:
-                    datetime.strptime(str(observation_date), "%Y-%m-%d")
-                except (TypeError, ValueError):
-                    raise ValueError(f"FRED_INVALID_OBSERVATION_DATE:row={row_index}") from None
-                try:
-                    datetime.strptime(str(release_date), "%Y-%m-%d")
-                except (TypeError, ValueError):
-                    raise ValueError(f"FRED_INITIAL_RELEASE_DATE_MISSING_OR_INVALID:row={row_index}") from None
+                    observation_date = row.get("date")
+                    release_date = row.get("realtime_start") or row.get("realtime_start_date")
+                    try:
+                        datetime.strptime(str(observation_date), "%Y-%m-%d")
+                    except (TypeError, ValueError):
+                        raise ValueError(f"FRED_INVALID_OBSERVATION_DATE:row={row_index}") from None
+                    try:
+                        datetime.strptime(str(release_date), "%Y-%m-%d")
+                    except (TypeError, ValueError):
+                        raise ValueError(f"FRED_INITIAL_RELEASE_DATE_MISSING_OR_INVALID:row={row_index}") from None
+                    if not (window_start <= release_date <= window_end):
+                        raise ValueError(f"FRED_RELEASE_DATE_OUTSIDE_REQUESTED_WINDOW:row={row_index}")
 
-                try:
-                    numeric_value = float(value_text)
-                except (TypeError, ValueError):
-                    raise ValueError(f"FRED_NON_NUMERIC_VALUE:row={row_index}") from None
-                if not math.isfinite(numeric_value):
-                    raise ValueError(f"FRED_NON_FINITE_VALUE:row={row_index}")
+                    try:
+                        numeric_value = float(value_text)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"FRED_NON_NUMERIC_VALUE:row={row_index}") from None
+                    if not math.isfinite(numeric_value):
+                        raise ValueError(f"FRED_NON_FINITE_VALUE:row={row_index}")
+                    if not (observation_start <= observation_date <= observation_end):
+                        raise ValueError(f"FRED_OBSERVATION_OUTSIDE_REQUESTED_RANGE:row={row_index}")
 
-                if not (observation_start <= observation_date <= observation_end):
-                    raise ValueError(f"FRED_OBSERVATION_OUTSIDE_REQUESTED_RANGE:row={row_index}")
+                    accepted.append(
+                        {
+                            "date": observation_date,
+                            "value": numeric_value,
+                            "initial_release_date": release_date,
+                        }
+                    )
 
-                accepted.append(
-                    {
-                        "date": observation_date,
-                        "value": numeric_value,
-                        "initial_release_date": release_date,
-                    }
+                raw = write_raw(
+                    raw_root,
+                    f"fred_alfred/{series_id}_output_type_4_{window_start}_{window_end}.json",
+                    fragment["body"],
                 )
+                raw_files.append({
+                    **raw,
+                    "realtime_start": window_start,
+                    "realtime_end": window_end,
+                    "output_type": 4,
+                })
 
+            accepted.sort(key=lambda row: row["date"])
+            observation_dates = [row["date"] for row in accepted]
+            if len(set(observation_dates)) != len(observation_dates):
+                raise ValueError("FRED_DUPLICATE_OBSERVATION_DATES_ACROSS_REALTIME_WINDOWS")
             if not accepted:
                 raise ValueError("FRED_NO_VALID_NONMISSING_OBSERVATIONS")
 
-            observation_dates = [row["date"] for row in accepted]
-            if observation_dates != sorted(observation_dates):
-                raise ValueError("FRED_OBSERVATIONS_NOT_SORTED_ASCENDING")
-            if len(set(observation_dates)) != len(observation_dates):
-                raise ValueError("FRED_DUPLICATE_OBSERVATION_DATES")
-
             vintage_dates = [row["initial_release_date"] for row in accepted]
-            raw = write_raw(
-                raw_root,
-                f"fred_alfred/{series_id}_output_type_4.json",
-                body,
-            )
             results[series_id] = {
                 "status": "READ",
                 "series_id": series_id,
@@ -501,8 +574,13 @@ def probe_fred(
                 "realtime_end_reason": "ALFRED output_type=4 intentionally omits the real-time end date for initial-release-only observations.",
                 "available_at_exact_timestamp": False,
                 "output_type": 4,
+                "realtime_window_count": len(fragments),
+                "realtime_windows": [
+                    {"start": item["window_start"], "end": item["window_end"]}
+                    for item in fragments
+                ],
                 "interpretation": "Initial-release values only; realtime_start is the first-release date. No intraday availability is inferred.",
-                "raw_file": raw,
+                "raw_files": raw_files,
             }
         except Exception as exc:
             diagnostic = redact_diagnostic_text(str(exc), (api_key,))
@@ -517,7 +595,7 @@ def probe_fred(
                 for remaining_id in FRED_SERIES[index + 1:]:
                     results[remaining_id] = {
                         "status": "SKIPPED_AFTER_HTTP_4XX",
-                        "reason": "The previous FRED request was rejected; further requests were suppressed.",
+                        "reason": "The previous FRED request was rejected; further series requests were suppressed.",
                     }
                 break
 
