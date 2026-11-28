@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -264,7 +264,8 @@ def baseline_metrics_for_series(baselines: dict[str, Any], sid: str) -> dict[str
 
 
 def matched_baseline_metrics(
-    baseline_rows: dict[str, Any], sid: str, evaluated_cases: list[dict[str, Any]]
+    baseline_rows: dict[str, Any], sid: str, evaluated_cases: list[dict[str, Any]],
+    c3_outcomes_by_key: dict[tuple[float, float, int], dict[str, Any]],
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
     eligible_keys = {case_key(case) for case in evaluated_cases}
@@ -279,26 +280,36 @@ def matched_baseline_metrics(
             continue
         cases_by_key = {case_key(case): case for case in arm_row.get("cases", []) if case_key(case) is not None}
         for tool in ("POST_QUIET_HUBER", "A_FAST", "A_CONSENSUS"):
-            hits = misses = invalid = 0
+            c3_hits = baseline_hits = 0
+            c3_misses = baseline_misses = 0
             for key in sorted(eligible_keys):
                 case = cases_by_key.get(key)
-                outcome = case.get("tool_outputs", {}).get("outcomes", {}).get(tool) if case else None
-                if outcome is None:
+                baseline_outcome = case.get("tool_outputs", {}).get("outcomes", {}).get(tool) if case else None
+                c3_outcome = c3_outcomes_by_key.get(key)
+                if baseline_outcome is None or c3_outcome is None:
                     continue
-                status = outcome.get("status")
-                if status == "DETECTED":
-                    hits += 1
-                elif status == "MISSED":
-                    misses += 1
-                elif status == "INVALID_INJECTION":
-                    invalid += 1
-            denom = hits + misses
+                baseline_status = baseline_outcome.get("status")
+                c3_status = c3_outcome.get("status")
+                if baseline_status not in {"DETECTED", "MISSED"} or c3_status not in {"DETECTED", "MISSED"}:
+                    continue
+                if c3_status == "DETECTED":
+                    c3_hits += 1
+                else:
+                    c3_misses += 1
+                if baseline_status == "DETECTED":
+                    baseline_hits += 1
+                else:
+                    baseline_misses += 1
+            denominator = c3_hits + c3_misses
             arm_result[tool] = {
-                "tp": hits,
-                "miss": misses,
-                "invalid": invalid,
-                "valid_injection_denominator": denom,
-                "recall": hits / denom if denom else None,
+                "tp": baseline_hits,
+                "miss": baseline_misses,
+                "invalid": 0,
+                "valid_injection_denominator": denominator,
+                "recall": baseline_hits / denominator if denominator else None,
+                "c3_tp_on_common_cases": c3_hits,
+                "c3_miss_on_common_cases": c3_misses,
+                "c3_recall_on_common_cases": c3_hits / denominator if denominator else None,
             }
         output[arm] = arm_result
     return output
@@ -415,6 +426,7 @@ def run_series(sid: str, context: dict[str, Any], contract: dict[str, Any], base
 
     outcomes: list[dict[str, Any]] = []
     evaluated_cases: list[dict[str, Any]] = []
+    evaluated_outcomes: dict[tuple[float, float, int], dict[str, Any]] = {}
     for case_index, case in enumerate(injection_grid(x), start=1):
         key = f"{float(case.get('position_fraction', 0.3)):.2f}"
         cell = position_cells.get(key, {})
@@ -456,12 +468,13 @@ def run_series(sid: str, context: dict[str, Any], contract: dict[str, Any], base
             record["frozen_threshold"] = float(threshold)
             if outcome.get("status") in {"DETECTED", "MISSED"}:
                 evaluated_cases.append(case)
+                evaluated_outcomes[case_key(case)] = outcome
         record["outcome"] = outcome
         outcomes.append(record)
 
     counts = outcome_counts([item["outcome"] for item in outcomes])
     baseline_published = baseline_metrics_for_series(baseline_rows, sid)
-    baseline_matched = matched_baseline_metrics(baseline_rows, sid, evaluated_cases)
+    baseline_matched = matched_baseline_metrics(baseline_rows, sid, evaluated_cases, evaluated_outcomes)
     return {
         "series_id": sid,
         "series_length": int(len(x)),
