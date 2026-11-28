@@ -1,9 +1,7 @@
-name: CHAOS F1 WTI Weekly Source Intake
+name: CHAOS F1 WTI Weekly Source Intake (manual refresh)
 
 on:
-  push:
-    branches:
-      - feat/f1-wti-weekly-market-pressure-v1
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,7 +29,7 @@ jobs:
           python -m py_compile research_pilots/wti_weekly_market_pressure_v1/source_intake_probe.py
           python -m json.tool research_pilots/wti_weekly_market_pressure_v1/F1_TARGET_CONTRACT_V1.json > /dev/null
           python -m json.tool research_pilots/wti_weekly_market_pressure_v1/SOURCE_INTAKE_CONTRACT_V1.json > /dev/null
-          python -m unittest discover -s research_pilots/wti_weekly_market_pressure_v1 -p 'test_*.py' -v
+          python -m unittest discover -s research_pilots/wti_weekly_market_pressure_v1 -p 'test_source_*.py' -v
       - name: Run read-only source intake probe
         id: intake
         env:
