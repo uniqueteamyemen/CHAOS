@@ -8,7 +8,7 @@ from p1_4_validation.c3.causal_multiscale_adaptive import (
     CausalMultiScaleExcursionDetector,
     CausalMultiScaleFlowDetector,
 )
-from p1_4_validation.c3.capability_gate import load_profile
+from p1_4_validation.c3.capability_gate import build_detector, load_profile
 
 
 class CausalMultiScaleAdaptiveTests(unittest.TestCase):
@@ -31,6 +31,16 @@ class CausalMultiScaleAdaptiveTests(unittest.TestCase):
             "Calibrated BOCPD",
             "Slope-Shift v2.3",
         ])
+
+
+    def test_profile_builds_the_registered_level_and_flow_detectors(self):
+        unrate = build_detector("UNRATE")
+        payems = build_detector("PAYEMS")
+        self.assertIsInstance(unrate, CausalMultiScaleExcursionDetector)
+        self.assertIsInstance(payems, CausalMultiScaleFlowDetector)
+        self.assertEqual(unrate.windows, (3, 6))
+        self.assertEqual(payems.windows, (3, 12))
+        self.assertEqual(payems.rearm_quiet_points, 6)
 
     def test_excursion_detector_rearms_both_directions(self):
         values = self._pulse_series()

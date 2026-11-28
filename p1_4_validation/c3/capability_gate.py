@@ -33,6 +33,37 @@ def load_profile() -> dict[str, Any]:
     return profile
 
 
+
+def build_detector(series_id: str):
+    """Instantiate only the frozen v2.4 detector selected by the approved profile."""
+    from p1_4_validation.c3.causal_multiscale_adaptive import (
+        CausalMultiScaleExcursionDetector,
+        CausalMultiScaleFlowDetector,
+    )
+
+    profile = load_profile()
+    spec = profile["series"].get(series_id)
+    if spec is None:
+        raise KeyError(f"C3_PROFILE_SERIES_NOT_REGISTERED:{series_id}")
+    shared = profile["shared_parameters"]
+    kwargs = {
+        "windows": tuple(int(value) for value in spec["windows"]),
+        "baseline_points": int(shared["baseline_points"]),
+        "guard_points": int(spec["guard_points"]),
+        "initial_quiet_points": int(shared["initial_quiet_points"]),
+        "confirm_points": int(shared["confirm_points"]),
+    }
+    if spec["detector_class"] == "CausalMultiScaleFlowDetector":
+        return CausalMultiScaleFlowDetector(
+            **kwargs,
+            rearm_quiet_points=int(spec["rearm_quiet_points"]),
+        )
+    if spec["detector_class"] == "CausalMultiScaleExcursionDetector":
+        return CausalMultiScaleExcursionDetector(**kwargs)
+    raise ValueError(f"C3_PROFILE_DETECTOR_CLASS_NOT_ALLOWED:{series_id}")
+
+
+
 def _valid_probability(value: Any) -> bool:
     return (
         isinstance(value, (int, float))

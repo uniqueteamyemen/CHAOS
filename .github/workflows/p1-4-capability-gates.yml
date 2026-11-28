@@ -9,6 +9,7 @@ on:
       - '.github/workflows/p1-4-capability-gates.yml'
       - 'p1_4_validation/c3/**'
       - 'p1_4_validation/capability_envelope.json'
+      - 'STATUS.md'
       - 'tests/governance/test_p1_4_*.py'
 
 permissions:
