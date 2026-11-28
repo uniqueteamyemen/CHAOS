@@ -1,0 +1,141 @@
+name: CHAOS F1 WTI Weekly Panel and Rolling OOS
+
+on:
+  push:
+    branches:
+      - feat/f1-wti-weekly-market-pressure-v1
+    paths:
+      - .github/workflows/f1-wti-weekly-panel-build.yml
+      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_implementation.tar.xz
+      - research_pilots/wti_weekly_market_pressure_v1/F1_TARGET_CONTRACT_V1.json
+      - research_pilots/wti_weekly_market_pressure_v1/SOURCE_INTAKE_CONTRACT_V1.json
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: chaos-f1-wti-panel-build
+  cancel-in-progress: false
+
+jobs:
+  panel-and-oos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Extract and verify pinned panel implementation
+        run: |
+          set -euo pipefail
+          root=research_pilots/wti_weekly_market_pressure_v1
+          echo "194497293d78d99bb89eaf6e0ce9ea3e2d5c00811f02ca52a2185fe7b1ed510c  $root/f1_wti_panel_implementation.tar.xz" | sha256sum --check --status
+          tar -xJf "$root/f1_wti_panel_implementation.tar.xz" -C "$root"
+          echo "00cac4d4bfcf777e870c00471f67a35c15ecfac030b709be66f7614292ef045a  $root/f1_wti_panel_pipeline.py" | sha256sum --check --status
+          echo "db4f1dc2b1c1bd62df5851a7b13efc5c8b47b419af5931ee4285c68cfadc075c  $root/test_f1_wti_panel_pipeline.py" | sha256sum --check --status
+          echo "PANEL_IMPLEMENTATION_SHA256_VERIFIED"
+      - name: Compile, lint contracts, and run unit tests
+        run: |
+          set -euo pipefail
+          root=research_pilots/wti_weekly_market_pressure_v1
+          python -m py_compile "$root/f1_wti_panel_pipeline.py"
+          python -m json.tool "$root/F1_TARGET_CONTRACT_V1.json" >/dev/null
+          python -m json.tool "$root/SOURCE_INTAKE_CONTRACT_V1.json" >/dev/null
+          python -m unittest discover -s "$root" -p 'test_f1_wti_*.py' -v
+      - name: Download pinned successful FRED and ALFRED initial-release artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15284092334
+          path: artifacts/fred_source_cache
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46196942194
+      - name: Verify source artifact provenance, EIA index count, and FRED raw files
+        run: |
+          set -euo pipefail
+          python - <<'PYCODE'
+          import hashlib
+          import json
+          from datetime import date, timedelta
+          from pathlib import Path
+
+          root = Path("artifacts/fred_source_cache")
+          report_path = root / "source_intake_report.json"
+          raw_root = root / "raw"
+          if not report_path.is_file() or not raw_root.is_dir():
+              raise SystemExit("PINNED_SOURCE_ARTIFACT_LAYOUT_INVALID")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          if report.get("status") != "SOURCE_PREFLIGHT_COMPLETE":
+              raise SystemExit("PINNED_SOURCE_PREFLIGHT_NOT_COMPLETE")
+          scope = report.get("scope", {})
+          if scope.get("start_date") != "2012-01-01" or scope.get("end_date") != "2026-11-28":
+              raise SystemExit("PINNED_SOURCE_DATE_SCOPE_MISMATCH")
+          eia = report.get("sources", {}).get("eia_wpsr", {})
+          if eia.get("issue_count_in_range") != 776 or eia.get("sampled_issue_count") != 16:
+              raise SystemExit("PINNED_EIA_ARCHIVE_INDEX_COUNT_MISMATCH")
+          fred = report.get("sources", {}).get("fred_alfred", {})
+          if fred.get("status") != "READ":
+              raise SystemExit("PINNED_FRED_PREFLIGHT_NOT_COMPLETE")
+          expected_counts = {"DGS10": 3725, "DTWEXBGS": 1950, "WCOILWTICO": 763}
+          for series_id, expected_count in expected_counts.items():
+              series = fred.get("series", {}).get(series_id, {})
+              if series.get("status") != "READ" or series.get("output_type") != 4:
+                  raise SystemExit(f"FRED_INITIAL_RELEASE_HISTORY_INVALID:{series_id}")
+              if series.get("observation_count") != expected_count:
+                  raise SystemExit(f"FRED_OBSERVATION_COUNT_MISMATCH:{series_id}")
+              raw_files = series.get("raw_files")
+              if not isinstance(raw_files, list) or not raw_files:
+                  raise SystemExit(f"FRED_RAW_FILE_MANIFEST_MISSING:{series_id}")
+              windows = []
+              for meta in raw_files:
+                  rel = Path(str(meta.get("path", "")))
+                  if not rel.parts or rel.parts[0] != "fred_alfred" or ".." in rel.parts:
+                      raise SystemExit(f"FRED_RAW_PATH_REJECTED:{series_id}")
+                  source = raw_root / rel
+                  if not source.is_file():
+                      raise SystemExit(f"FRED_RAW_FILE_MISSING:{series_id}:{rel.name}")
+                  body = source.read_bytes()
+                  if len(body) != meta.get("size_bytes") or hashlib.sha256(body).hexdigest() != meta.get("sha256"):
+                      raise SystemExit(f"FRED_RAW_FILE_HASH_MISMATCH:{series_id}:{rel.name}")
+                  payload = json.loads(body.decode("utf-8"))
+                  if str(payload.get("output_type")) != "4":
+                      raise SystemExit(f"FRED_OUTPUT_TYPE_MISMATCH:{series_id}:{rel.name}")
+                  windows.append((date.fromisoformat(meta["realtime_start"]), date.fromisoformat(meta["realtime_end"])))
+              windows.sort()
+              if windows[0][0] != date(2012, 1, 1) or windows[-1][1] != date(2026, 11, 28):
+                  raise SystemExit(f"FRED_VINTAGE_RANGE_INCOMPLETE:{series_id}")
+              for previous, current in zip(windows, windows[1:]):
+                  if previous[1] + timedelta(days=1) != current[0]:
+                      raise SystemExit(f"FRED_VINTAGE_WINDOWS_NOT_CONTIGUOUS:{series_id}")
+          print("PINNED_SOURCE_ARTIFACT_VERIFIED")
+          print("EIA_ARCHIVE_INDEX_ISSUES=776; PREFLIGHT_SAMPLES=16")
+          print("FRED_ALFRED_INITIAL_RELEASE_SERIES=3; OUTPUT_TYPE=4; RAW_HASHES=PASS")
+          PYCODE
+      - name: Collect full EIA history, build point-in-time panel, audit no-lookahead, and compare rolling OOS models
+        env:
+          F1_FRED_SOURCE_RUN_ID: "46196942194"
+          F1_FRED_SOURCE_ARTIFACT_ID: "15284092334"
+          F1_FRED_SOURCE_ARTIFACT_NAME: "chaos-f1-wti-source-intake-46196942194-1"
+        run: |
+          set -euo pipefail
+          python research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_pipeline.py \
+            --start-date 2012-01-01 \
+            --end-date 2026-11-28 \
+            --expected-eia-issues 776 \
+            --fred-cache-dir artifacts/fred_source_cache \
+            --output artifacts/f1_wti_panel_pipeline \
+            --workers 4
+      - name: Upload full panel, raw source evidence, PIT audits, and OOS comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-f1-wti-panel-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/f1_wti_panel_pipeline/
+          retention-days: 90
+          if-no-files-found: warn
