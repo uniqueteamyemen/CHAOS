@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urljoin
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 
@@ -56,6 +56,17 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def safe_request_url(url: str) -> str:
+    """Return a diagnostic URL with credential-like query parameters redacted."""
+    parts = urlsplit(url)
+    sensitive_names = {"api_key", "apikey", "key", "token", "access_token"}
+    query = [
+        (name, "[REDACTED]" if name.lower() in sensitive_names else value)
+        for name, value in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
 def request_bytes(url: str, *, timeout: int = 45, retries: int = 4) -> bytes:
     last_error: Exception | None = None
     for attempt in range(retries):
@@ -70,7 +81,17 @@ def request_bytes(url: str, *, timeout: int = 45, retries: int = 4) -> bytes:
             last_error = exc
             if attempt + 1 < retries:
                 time.sleep(min(2 ** attempt, 8))
-    raise RuntimeError(f"REQUEST_FAILED:{url}:{last_error}")
+    if isinstance(last_error, HTTPError):
+        error_summary = f"HTTP_ERROR:{last_error.code}:{last_error.reason}"
+    elif isinstance(last_error, URLError):
+        error_summary = "URL_ERROR"
+    elif isinstance(last_error, TimeoutError):
+        error_summary = "TIMEOUT"
+    else:
+        error_summary = type(last_error).__name__ if last_error else "UNKNOWN_ERROR"
+    raise RuntimeError(
+        f"REQUEST_FAILED:{safe_request_url(url)}:{error_summary}"
+    ) from None
 
 
 def write_raw(root: Path, rel: str, body: bytes) -> dict[str, Any]:
