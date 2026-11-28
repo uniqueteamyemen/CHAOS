@@ -1,0 +1,46 @@
+name: CHAOS F1 WTI Weekly Source Intake
+
+on:
+  push:
+    branches:
+      - feat/f1-wti-weekly-market-pressure-v1
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: chaos-f1-wti-source-intake
+  cancel-in-progress: false
+
+jobs:
+  source-intake-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run read-only source intake probe
+        id: intake
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: |
+          set -euo pipefail
+          python research_pilots/wti_weekly_market_pressure_v1/source_intake_probe.py \
+            --output artifacts/f1_wti_weekly_source_intake \
+            --start-date 2012-01-01 \
+            --end-date 2026-11-28
+      - name: Upload source intake evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-f1-wti-source-intake-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/f1_wti_weekly_source_intake/
+          retention-days: 90
+          if-no-files-found: warn

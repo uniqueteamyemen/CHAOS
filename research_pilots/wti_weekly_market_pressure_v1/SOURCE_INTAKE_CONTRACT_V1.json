@@ -1,0 +1,69 @@
+{
+  "contract_id": "CHAOS_WTI_WEEKLY_SOURCE_INTAKE_CONTRACT_V1",
+  "version": "1.0.0",
+  "status": "FROZEN_FOR_READ_ONLY_SOURCE_PREFLIGHT",
+  "target_contract": "F1_TARGET_CONTRACT_V1.json",
+  "source_intake": {
+    "eia_wpsr": {
+      "required_for_first_panel": true,
+      "archive_index": "https://www.eia.gov/petroleum/supply/weekly/archive/",
+      "archive_scope_start_year": 2012,
+      "sampled_years": [
+        2012,
+        2014,
+        2016,
+        2018,
+        2020,
+        2022,
+        2024,
+        2026
+      ],
+      "raw_tables": [
+        "table4.csv",
+        "table11.csv"
+      ],
+      "role": "Weekly crude inventory/supply features and spot-price source reconciliation.",
+      "versioning": "One archived report page and its tables per issue/release date.",
+      "availability": "Capture report issue date; capture exact release time only when explicit in source metadata. No synthetic intraday timestamp."
+    },
+    "fred_alfred": {
+      "required_for_multi_domain_panel": true,
+      "api_key_secret": "FRED_API_KEY",
+      "series": [
+        "WCOILWTICO",
+        "DTWEXBGS",
+        "DGS10"
+      ],
+      "endpoint": "https://api.stlouisfed.org/fred/series/observations",
+      "output_type": 4,
+      "role": "Initial-release WTI target history and macro-financial candidate features.",
+      "rejection_rule": "If the API key is absent, vintage fields are missing, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel."
+    },
+    "gdelt": {
+      "required_for_first_panel": false,
+      "current_feed_probe": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "role": "Candidate event source only.",
+      "rejection_rule": "Latest-feed reachability does not establish historical raw coverage or point-in-time completeness."
+    },
+    "noaa_ghcnd": {
+      "required_for_first_panel": false,
+      "version_probe": "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-version.txt",
+      "role": "Candidate climate/station source only.",
+      "rejection_rule": "Current version file alone does not establish historical version availability; do not use latest-only records as historical vintages."
+    }
+  },
+  "integrity": {
+    "sha256_each_raw_response": true,
+    "retain_raw_issue_files": true,
+    "source_urls_and_retrieval_utc_required": true,
+    "no_experiments_tree_writes": true,
+    "no_main_phase2_writes": true,
+    "no_panel_or_model_claim_from_preflight": true
+  },
+  "status_semantics": {
+    "SOURCE_PREFLIGHT_COMPLETE": "Required EIA and FRED access and version metadata are available for the sampled history.",
+    "PARTIAL_SOURCE_ACCESS": "Some sources can be read, but one or more required sources or vintage metadata are absent.",
+    "BLOCKED_CREDENTIAL": "FRED_API_KEY is not present; no latest-only fallback is allowed.",
+    "BLOCKED_SOURCE_SEMANTICS": "Source bytes are accessible but release/availability semantics are not sufficient for As-Of admission."
+  }
+}
