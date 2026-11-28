@@ -32,16 +32,16 @@
         {
           "name": "table11.csv",
           "required": false,
-          "role": "Legacy spot-price table; absent from newer report redesigns"
+          "role": "Legacy spot-price table; absent from newer issue redesigns"
         }
       ],
       "role": "Weekly crude inventory/supply features and spot-price source reconciliation.",
       "versioning": "One archived report page and its tables per issue/release date.",
       "availability": {
-        "release_date": "Parse the explicit Release Date on each issue page and require it to agree with the issue-date URL.",
-        "exact_time": "When an explicit Released at matrix is present, map the Table 4 CSV cell to its displayed release-time column and convert using America/New_York daylight-saving rules.",
-        "date_only": "For archived pages without a publication clock, preserve the validated release date with DATE_ONLY precision and leave available_at null. Never fabricate a timestamp.",
-        "as_of_admission": "A date-only EIA vintage may be admitted only when decision_date is strictly later than release_date. Same-date admission is prohibited."
+        "release_date": "Parse the explicit Release Date on each issue page and require an exact match with the archive URL issue date.",
+        "exact_time": "Only when the issue page explicitly publishes a Released at matrix, map the Table 4 CSV cell to its displayed release-time column and convert with America/New_York daylight-saving rules.",
+        "date_only": "For archive issues with no publication clock, preserve the verified release date as DATE_ONLY and leave available_at null. Never fabricate a timestamp.",
+        "as_of_admission": "A date-only EIA vintage is admitted only when decision_date is strictly later than release_date; same-date admission is prohibited."
       }
     },
     "fred_alfred": {
@@ -56,7 +56,7 @@
       "output_type": 4,
       "role": "Initial-release WTI target history and macro-financial candidate features.",
       "rejection_rule": "If the API key is absent, vintage fields are missing, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel.",
-      "vintage_date_semantics": "Preserve realtime_start and realtime_end as date precision. Never coerce a date to midnight or claim intraday availability.",
+      "vintage_date_semantics": "Preserve realtime_start/realtime_end as date precision. Never coerce a date to midnight or claim intraday availability.",
       "as_of_admission": "A date-only ALFRED vintage may enter a decision only when decision_date is strictly later than realtime_start; same-date admission is prohibited."
     },
     "gdelt": {

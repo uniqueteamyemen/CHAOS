@@ -142,7 +142,7 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
     data_ending = None
     release_date_text = None
     heading = re.search(
-        r"Data\s+for\s+week\s+ending\s+(.+?)\s*\|\s*Release\s+Date\s*:\s*(.+?)(?:\s*\||$)",
+        r"Data\s+for\s+week\s+ending\s+([^|]+?)\s*\|\s*Release\s+Date\s*:\s*(.*?)(?=\s+(?:XLS|CSV|JSON|PDF|full report)\b|\s*\||$)",
         visible,
         re.IGNORECASE,
     )
@@ -150,60 +150,80 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
         data_ending = heading.group(1).strip(" ,")
         release_date_text = heading.group(2).strip(" ,")
 
-    # The WPSR issue page has a publication matrix. The column containing the
-    # Table 4 CSV maps to the explicit release-time header (10:30 a.m. or 1:00 p.m.).
-    # Do not infer a clock time from Wednesday/holiday conventions.
+    release_date_iso = None
+    if release_date_text:
+        try:
+            release_date_iso = datetime.strptime(
+                release_date_text, "%B %d, %Y"
+            ).date().isoformat()
+        except ValueError:
+            release_date_iso = None
+    release_date_verified = release_date_iso == issue["issue_date"]
+
     parser = Links()
     parser.feed(page)
     table_urls: dict[str, str] = {}
     for item in parser.items:
         href = item["href"]
-        for table_name in ("table4.csv", "table11.csv"):
+        for table_name in ("table1.csv", "table4.csv", "table11.csv"):
             if href.lower().endswith(table_name):
                 table_urls[table_name] = urljoin(issue["report_url"], href)
 
+    # Only use an exact clock time when the issue page explicitly publishes
+    # the "Released at" matrix. Older archive issues remain date precision.
     release_time = None
     release_cell_index = None
-    table4_row = re.search(
-        r"<tr\b[^>]*>(?:(?!</tr>).)*Stocks of Crude Oil(?:(?!</tr>).)*table4\.csv(?:(?!</tr>).)*</tr>",
-        page,
-        re.IGNORECASE | re.DOTALL,
+    has_release_matrix = (
+        re.search(r"\bReleased\s+at\b", page, re.IGNORECASE) is not None
+        and re.search(r"\b10:30\s+a\.m\.", page, re.IGNORECASE) is not None
+        and re.search(r"\b1:00\s+p\.m\.", page, re.IGNORECASE) is not None
     )
-    if table4_row:
-        row_html = table4_row.group(0)
-        # In the current EIA matrix: cells 0/1 are row number/title,
-        # cells 2/3 belong to 10:30 a.m., and cell 4 belongs to 1:00 p.m.
-        # Keep complete cells separate; a broad regex starting at cell zero
-        # can span into later cells and misidentify the release-time column.
-        cells = re.findall(r"<td\\b[^>]*>.*?</td>", row_html, re.IGNORECASE | re.DOTALL)
-        for index, cell_html in enumerate(cells):
-            if "table4.csv" not in cell_html.lower():
-                continue
-            release_cell_index = index
-            if release_cell_index in (2, 3):
-                release_time = "10:30 AM"
-            elif release_cell_index == 4:
-                release_time = "1:00 PM"
-            break
+    if has_release_matrix:
+        table4_row = re.search(
+            r"<tr\b[^>]*>(?:(?!</tr>).)*Stocks of Crude Oil(?:(?!</tr>).)*table4\.csv(?:(?!</tr>).)*</tr>",
+            page,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if table4_row:
+            cells = re.findall(
+                r"<td\b[^>]*>.*?</td>",
+                table4_row.group(0),
+                re.IGNORECASE | re.DOTALL,
+            )
+            for index, cell_html in enumerate(cells):
+                if "table4.csv" not in cell_html.lower():
+                    continue
+                release_cell_index = index
+                if index in (2, 3):
+                    release_time = "10:30 AM"
+                elif index == 4:
+                    release_time = "1:00 PM"
+                break
 
     release_at_utc = None
-    if release_time:
+    if release_time and release_date_verified:
         try:
-            date_part = datetime.strptime(issue["issue_date"], "%Y-%m-%d").date()
+            date_part = datetime.strptime(release_date_iso, "%Y-%m-%d").date()
             clock = datetime.strptime(release_time, "%I:%M %p").time()
-            local_dt = datetime.combine(date_part, clock, tzinfo=ZoneInfo("America/New_York"))
-            release_at_utc = local_dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+            local_dt = datetime.combine(
+                date_part, clock, tzinfo=ZoneInfo("America/New_York")
+            )
+            release_at_utc = (
+                local_dt.astimezone(timezone.utc)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
         except ValueError:
             release_at_utc = None
 
     table_rows: dict[str, Any] = {}
     table_hashes: dict[str, Any] = {}
-    for table_name in ("table4.csv", "table11.csv"):
+    for table_name in ("table1.csv", "table4.csv", "table11.csv"):
         table_url = table_urls.get(table_name)
         if not table_url:
             table_rows[table_name] = {
                 "status": "NOT_PUBLISHED_IN_THIS_ISSUE",
-                "required": table_name == "table4.csv",
+                "required": table_name in {"table1.csv", "table4.csv"},
             }
             continue
         try:
@@ -224,18 +244,31 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
                 "raw_file": raw,
             }
         except Exception as exc:
-            table_rows[table_name] = {"status": "FAILED", "reason": str(exc), "source_url": table_url}
+            table_rows[table_name] = {
+                "status": "FAILED",
+                "reason": str(exc),
+                "source_url": table_url,
+            }
 
     return {
         **issue,
         "data_ending_source_text": data_ending,
         "release_date_source_text": release_date_text,
-        "release_date_source": issue["issue_date"],
+        "release_date_source": release_date_iso,
+        "release_date_verified": release_date_verified,
         "release_time_source_text": release_time,
         "release_cell_index": release_cell_index,
         "available_at": release_at_utc,
-        "available_at_precision": "SECOND" if release_at_utc else "DATE_ONLY",
-        "release_timestamp_status": "EXACT_TIME_FOUND" if release_at_utc else "DATE_ONLY",
+        "available_at_precision": (
+            "SECOND" if release_at_utc
+            else "DATE_ONLY" if release_date_verified
+            else "UNKNOWN"
+        ),
+        "release_timestamp_status": (
+            "EXACT_TIME_FOUND" if release_at_utc
+            else "DATE_ONLY" if release_date_verified
+            else "RELEASE_DATE_UNVERIFIED"
+        ),
         "issue_page_sha256": raw_page["sha256"],
         "tables": table_rows,
         "table_raw_files": table_hashes,
@@ -337,7 +370,9 @@ def main() -> int:
         samples = choose_samples(in_range, years)
         sample_results = [parse_eia_issue(issue, raw_root) for issue in samples]
         eia_success = sum(
-            item.get("tables", {}).get("table4.csv", {}).get("status") == "READ"
+            item.get("release_date_verified") is True
+            and item.get("tables", {}).get("table1.csv", {}).get("status") == "READ"
+            and item.get("tables", {}).get("table4.csv", {}).get("status") == "READ"
             for item in sample_results
         )
         report["sources"]["eia_wpsr"] = {
@@ -350,7 +385,10 @@ def main() -> int:
                 for year in sorted({int(row["year"]) for row in in_range})
             },
             "sampled_issue_count": len(samples),
-            "sampled_issues_with_required_table4": eia_success,
+            "sampled_issues_with_required_tables1_and_4_and_verified_release_date": eia_success,
+            "sampled_issues_with_table1": sum(item.get("tables", {}).get("table1.csv", {}).get("status") == "READ" for item in sample_results),
+            "sampled_issues_with_table4": sum(item.get("tables", {}).get("table4.csv", {}).get("status") == "READ" for item in sample_results),
+            "sampled_issues_with_verified_release_date": sum(item.get("release_date_verified") is True for item in sample_results),
             "sampled_issues_with_optional_table11": sum(
                 item.get("tables", {}).get("table11.csv", {}).get("status") == "READ"
                 for item in sample_results
@@ -359,9 +397,10 @@ def main() -> int:
                 item.get("available_at") is not None for item in sample_results
             ),
             "sampled_issues": sample_results,
-            "table4_role": "Weekly crude and petroleum product inventories",
-            "table11_role": "Spot prices of crude oil and petroleum products",
-            "available_at_policy": "Preserve exact report page publication time only when exposed; otherwise retain release date with DATE_ONLY precision. No exact timestamp is invented.",
+            "table1_role": "U.S. petroleum balance sheet and weekly flow/supply features",
+            "table4_role": "Weekly crude oil and petroleum product stocks",
+            "table11_role": "Legacy spot-price table, optional where still published",
+            "available_at_policy": "Exact timestamp only from an explicit issue-page Released at matrix; otherwise validated DATE_ONLY with strictly-later decision-date eligibility. No timestamp is fabricated.",
         }
     except Exception as exc:
         report["sources"]["eia_wpsr"] = {"status": "FAILED", "reason": str(exc)}
