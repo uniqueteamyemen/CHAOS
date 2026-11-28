@@ -62,3 +62,31 @@ def test_phase_seed_is_stable_and_separated():
     assert first == _stress_seed(*args)
     assert first != _stress_seed(*args[:3], "holdout", *args[4:])
     assert first != _stress_seed(*args[:3], "development", *args[4:])
+
+def test_focus_prefix_replay_uses_prefix_eligibility_not_full_series_minimum():
+    from p1_4_validation import injection_runner
+    from p1_4_validation.c3.run_c3_v2_5_validation_troughs import (
+        _prefix_replay_focus,
+    )
+
+    rng = np.random.default_rng(53025)
+    values = rng.normal(0.0, 0.20, 220)
+    values[40:78] += 8.0
+    values[78:] += 16.0
+
+    # Full operational detection retains the legacy 150-observation minimum.
+    full = injection_runner.focus_reset_rearm(
+        values, threshold=10.0, frequency="Weekly", max_events=12,
+    )
+    assert full["status"] == "OK"
+    assert [int(hit["detection_index"]) for hit in full["hits"][:2]] == [40, 78]
+
+    # The prefix replay at t=78 contains 79 points, so the 150-point
+    # full-series eligibility gate must not suppress a causal replay.
+    assert _prefix_replay_focus(
+        values,
+        [{"index": int(hit["index"]), "sign": int(hit["sign"])} for hit in full["hits"]],
+        10.0,
+        "Weekly",
+    ) == len(full["hits"])
+

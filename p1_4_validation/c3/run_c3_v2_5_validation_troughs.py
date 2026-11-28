@@ -366,6 +366,10 @@ def _prefix_replay_focus(
         replay = injection.focus_reset_rearm(
             values[:index + 1], threshold=float(threshold),
             quiet_points=40, frequency=frequency, max_events=12,
+            # Prefix replay intentionally stops at the detection index. Do not
+            # re-apply the 150-point full-series eligibility gate here; the
+            # causal detector only needs 40 calibration points plus one score.
+            min_series_length=41,
         )
         prefix_hits = _normalize_hits(replay.get("hits", []), FOCUS, index + 1)
         if replay.get("status") != "OK" or not any(
