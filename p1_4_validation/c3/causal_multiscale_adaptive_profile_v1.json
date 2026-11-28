@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.0.0",
+  "profile_id": "CHAOS_C3_CAUSAL_MULTISCALE_ADAPTIVE_PROFILE_V1",
+  "source_evidence": {
+    "source_intake_run_id": "45757611871",
+    "source_artifact_id": 15088960800,
+    "original_v24_validation_run_id": "46070505897",
+    "original_v24_commit": "81b2508342de08ced373690c02ab5df2fe864f9a",
+    "expanded_reference_validation_run_id": "46166262807",
+    "expanded_reference_commit": "399460bd2f524fe4b3c2a9aecbc59a7bdf6ffacd",
+    "expanded_reference_report_sha256": "cfe044bae51350f53cbd42aa5f069312edc3774675acf0f0afdd10075a27b74c",
+    "cohort_contract_path": "p1_4_validation/c3/c3_expanded_event_cohort_v2_2.json",
+    "cohort_contract_sha256": "0da3b68ead082157eb586dd1952afc3f7006dc85bbc7edf2ef1e702951360d49"
+  },
+  "excluded_candidates": [
+    "Causal MultiScale v2.5 Reversal-Aware",
+    "Calibrated BOCPD",
+    "Slope-Shift v2.3"
+  ],
+  "shared_parameters": {
+    "baseline_points": 24,
+    "initial_quiet_points": 40,
+    "confirm_points": 2,
+    "minimum_observations": 53,
+    "minimum_prebreak_observations": 40
+  },
+  "calibration_gates": {
+    "development_wilson_u95_max": 0.085,
+    "holdout_wilson_u95_max": 0.1,
+    "minimum_valid_null_replicates": 950,
+    "replicates_per_phase": 2000,
+    "threshold_selection": "frozen_development_selected_threshold; no holdout retuning"
+  },
+  "series": {
+    "UNRATE": {
+      "representation": "level",
+      "detector_class": "CausalMultiScaleExcursionDetector",
+      "windows": [
+        3,
+        6
+      ],
+      "guard_points": 2,
+      "threshold": 5
+    },
+    "ICSA": {
+      "representation": "level",
+      "detector_class": "CausalMultiScaleExcursionDetector",
+      "windows": [
+        4,
+        12
+      ],
+      "guard_points": 3,
+      "threshold": 5
+    },
+    "PAYEMS": {
+      "representation": "first_difference",
+      "detector_class": "CausalMultiScaleFlowDetector",
+      "windows": [
+        3,
+        12
+      ],
+      "guard_points": 2,
+      "threshold_grid": [
+        2.5,
+        2.6,
+        2.7
+      ],
+      "threshold": 2.7,
+      "rearm_quiet_points": 6
+    },
+    "WCOILBRENTEU": {
+      "representation": "level",
+      "detector_class": "CausalMultiScaleExcursionDetector",
+      "windows": [
+        4,
+        12
+      ],
+      "guard_points": 3,
+      "threshold": 5.5
+    }
+  },
+  "capability_limits": {
+    "cyclical_slow_troughs": "OUT_OF_ENVELOPE; historical reference matched 1/16.",
+    "gradual_recovery": "OUT_OF_ENVELOPE unless separately validated.",
+    "per_series_null": "Required for every series; global pooled calibration is not accepted.",
+    "production": "Not authorized."
+  }
+}

@@ -32,6 +32,30 @@
       "validated_role": false,
       "source_commit": "608c14a565f8b207804dd7523a702991536d4ec2",
       "note": "Selection artifact only. No Pilot detector run was executed."
+    },
+    {
+      "evidence_id": "github-actions:45757611871",
+      "status": "FROZEN_SOURCE_INTEGRITY_VERIFIED",
+      "scope": "Frozen ALFRED first-release source intake; source artifact 15088960800; normalized four-series source and raw vintage batch integrity.",
+      "validated_role": false,
+      "source_commit": "0473e7266bca57e5acd85428e416d3fe701fa812",
+      "note": "Source integrity evidence only; does not validate a detector role or production use."
+    },
+    {
+      "evidence_id": "github-actions:46070505897",
+      "status": "C3_V2_4_REFERENCE_VALIDATION_PASS",
+      "scope": "Causal MultiScale v2.4 Reference; original historical cohort of 35 event-series pairs, 8 episode clusters and 3 series; Development, independent Holdout, Circular Block-Bootstrap and causal prefix replay.",
+      "validated_role": true,
+      "source_commit": "81b2508342de08ced373690c02ab5df2fe864f9a",
+      "note": "Original v2.4 evaluation run; retains its original cohort scope and is not conflated with the later expanded cohort."
+    },
+    {
+      "evidence_id": "github-actions:46166262807",
+      "status": "C3_V2_4_REFERENCE_EXPANDED_VALIDATION_PASS_WITH_LIMITS",
+      "scope": "Causal MultiScale v2.4 Reference arm only, evaluated within v2.5 validation harness; 37 event-series pairs, 10 episode clusters and 4 series. Historical matches: 14/37 post-event plus 2 early warnings within ±12 months; coverage 9/10 episodes; peaks 11/16; troughs 1/16.",
+      "validated_role": true,
+      "source_commit": "399460bd2f524fe4b3c2a9aecbc59a7bdf6ffacd",
+      "note": "Report SHA-256 cfe044bae51350f53cbd42aa5f069312edc3774675acf0f0afdd10075a27b74c. This evidence supports only the unchanged v2.4 Reference arm. v2.5 Reversal-Aware is rejected and not transferred; trough detection remains OUT_OF_ENVELOPE. No production authorization."
     }
   ],
   "capabilities": {
@@ -573,6 +597,79 @@
           "status": "SEPARATE_VARIANT_REQUIRED",
           "validated_role": false,
           "note": "Any Bartlett extension to A_FAST remains isolated and must not alter frozen A_FAST."
+        }
+      ]
+    },
+    "CAUSAL_MULTISCALE_ADAPTIVE": {
+      "name": "CAUSAL_MULTISCALE_ADAPTIVE",
+      "role": "online_detector",
+      "time_semantics": "online_prefix_only",
+      "allowed_operations": [
+        "online_detect"
+      ],
+      "input_contract": [
+        "finite_numeric_1d_series",
+        "first_40_observations_reserved_for_calibration",
+        "point_in_time_prefix_only",
+        "frozen_per_series_development_threshold",
+        "per_series_ar_null_calibration",
+        "independent_directional_rearm_state"
+      ],
+      "output_contract": [
+        "change_events",
+        "detection_index",
+        "estimated_change_index",
+        "direction",
+        "score",
+        "scale_metadata"
+      ],
+      "minimum_observations": 53,
+      "minimum_prebreak_observations": 40,
+      "requires_online": true,
+      "requires_reset": true,
+      "requires_per_series_p0": true,
+      "not_binary": false,
+      "not_standalone_detector": false,
+      "allowed_parent_tools": [],
+      "restricted_uses": [
+        "cyclical_slow_troughs_are_OUT_OF_ENVELOPE_historically_matched_1_of_16",
+        "gradual_recovery_and_slow_cyclical_trough_detection",
+        "global_threshold_without_per_series_AR_null_calibration",
+        "operation_without_frozen_development_and_holdout_risk_gates",
+        "holdout_recalibration_or_threshold_retuning",
+        "future_suffix_access",
+        "production_use_without_a_separate_production_authorization"
+      ],
+      "known_failure_conditions": [
+        "cyclical_slow_troughs",
+        "gradual_recovery",
+        "high_autocorrelation_without_per_series_null",
+        "variance_jump_not_represented_in_null",
+        "nonstationary_initial_quiet_window",
+        "directional_rearm_not_reached"
+      ],
+      "implementation_status": "IMPLEMENTED_C3_V2_4_REFERENCE_WITH_DIRECTIONAL_REARM",
+      "runtime_supported": true,
+      "pilot_enabled": true,
+      "scientific_validation_status": "VALIDATED_WITH_DECLARED_LIMITATIONS",
+      "validation_history": [
+        {
+          "evidence_id": "github-actions:45757611871",
+          "status": "FROZEN_SOURCE_INTEGRITY_VERIFIED",
+          "validated_role": false,
+          "note": "Source intake integrity only; no detector role validation. Frozen source artifact 15088960800."
+        },
+        {
+          "evidence_id": "github-actions:46070505897",
+          "status": "C3_V2_4_REFERENCE_VALIDATION_PASS",
+          "validated_role": true,
+          "note": "Original v2.4 reference evaluation: 35 event-series pairs, 8 episode clusters and 3 series; Development, independent Holdout, Circular Block-Bootstrap and causal prefix replay evidence."
+        },
+        {
+          "evidence_id": "github-actions:46166262807",
+          "status": "C3_V2_4_REFERENCE_EXPANDED_VALIDATION_PASS_WITH_LIMITS",
+          "validated_role": true,
+          "note": "Only the unchanged v2.4 Reference arm in the expanded four-series evaluation: 37 pairs, 10 episode clusters, 14 post-event matches plus 2 early warnings within ±12 months, 9/10 episode coverage, 11/16 peaks and 1/16 troughs. Slow cyclical troughs remain OUT_OF_ENVELOPE. v2.5 Reversal-Aware arm is explicitly excluded."
         }
       ]
     }

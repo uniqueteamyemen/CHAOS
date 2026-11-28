@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "CHAOS_C3_CAUSAL_MULTISCALE_ADAPTIVE_PROFILE_V1",
+  "title": "CHAOS C3 Causal MultiScale Adaptive Profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "source_evidence",
+    "excluded_candidates",
+    "shared_parameters",
+    "calibration_gates",
+    "series",
+    "capability_limits"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "profile_id": {
+      "type": "string",
+      "const": "CHAOS_C3_CAUSAL_MULTISCALE_ADAPTIVE_PROFILE_V1"
+    },
+    "source_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_intake_run_id",
+        "source_artifact_id",
+        "original_v24_validation_run_id",
+        "original_v24_commit",
+        "expanded_reference_validation_run_id",
+        "expanded_reference_commit",
+        "expanded_reference_report_sha256",
+        "cohort_contract_path",
+        "cohort_contract_sha256"
+      ],
+      "properties": {
+        "source_intake_run_id": {
+          "type": "string",
+          "const": "45757611871"
+        },
+        "source_artifact_id": {
+          "type": "integer",
+          "const": 15088960800
+        },
+        "original_v24_validation_run_id": {
+          "type": "string",
+          "const": "46070505897"
+        },
+        "original_v24_commit": {
+          "type": "string",
+          "minLength": 40
+        },
+        "expanded_reference_validation_run_id": {
+          "type": "string",
+          "const": "46166262807"
+        },
+        "expanded_reference_commit": {
+          "type": "string",
+          "minLength": 40
+        },
+        "expanded_reference_report_sha256": {
+          "type": "string",
+          "minLength": 64
+        },
+        "cohort_contract_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cohort_contract_sha256": {
+          "type": "string",
+          "minLength": 64
+        }
+      }
+    },
+    "excluded_candidates": {
+      "type": "array",
+      "minItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "shared_parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_points",
+        "initial_quiet_points",
+        "confirm_points",
+        "minimum_observations",
+        "minimum_prebreak_observations"
+      ],
+      "properties": {
+        "baseline_points": {
+          "type": "integer",
+          "const": 24
+        },
+        "initial_quiet_points": {
+          "type": "integer",
+          "const": 40
+        },
+        "confirm_points": {
+          "type": "integer",
+          "const": 2
+        },
+        "minimum_observations": {
+          "type": "integer",
+          "minimum": 53
+        },
+        "minimum_prebreak_observations": {
+          "type": "integer",
+          "const": 40
+        }
+      }
+    },
+    "calibration_gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "development_wilson_u95_max",
+        "holdout_wilson_u95_max",
+        "minimum_valid_null_replicates",
+        "replicates_per_phase",
+        "threshold_selection"
+      ],
+      "properties": {
+        "development_wilson_u95_max": {
+          "type": "number",
+          "const": 0.085
+        },
+        "holdout_wilson_u95_max": {
+          "type": "number",
+          "const": 0.1
+        },
+        "minimum_valid_null_replicates": {
+          "type": "integer",
+          "const": 950
+        },
+        "replicates_per_phase": {
+          "type": "integer",
+          "const": 2000
+        },
+        "threshold_selection": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "UNRATE",
+        "ICSA",
+        "PAYEMS",
+        "WCOILBRENTEU"
+      ],
+      "properties": {
+        "UNRATE": {
+          "$ref": "#/$defs/seriesProfile"
+        },
+        "ICSA": {
+          "$ref": "#/$defs/seriesProfile"
+        },
+        "PAYEMS": {
+          "$ref": "#/$defs/payemsProfile"
+        },
+        "WCOILBRENTEU": {
+          "$ref": "#/$defs/seriesProfile"
+        }
+      }
+    },
+    "capability_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cyclical_slow_troughs",
+        "gradual_recovery",
+        "per_series_null",
+        "production"
+      ],
+      "properties": {
+        "cyclical_slow_troughs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gradual_recovery": {
+          "type": "string",
+          "minLength": 1
+        },
+        "per_series_null": {
+          "type": "string",
+          "minLength": 1
+        },
+        "production": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "seriesProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "representation",
+        "detector_class",
+        "windows",
+        "guard_points",
+        "threshold"
+      ],
+      "properties": {
+        "representation": {
+          "type": "string",
+          "enum": [
+            "level",
+            "first_difference"
+          ]
+        },
+        "detector_class": {
+          "type": "string",
+          "enum": [
+            "CausalMultiScaleExcursionDetector",
+            "CausalMultiScaleFlowDetector"
+          ]
+        },
+        "windows": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 2
+          }
+        },
+        "guard_points": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0.000001
+        }
+      }
+    },
+    "payemsProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "representation",
+        "detector_class",
+        "windows",
+        "guard_points",
+        "threshold_grid",
+        "threshold",
+        "rearm_quiet_points"
+      ],
+      "properties": {
+        "representation": {
+          "type": "string",
+          "const": "first_difference"
+        },
+        "detector_class": {
+          "type": "string",
+          "const": "CausalMultiScaleFlowDetector"
+        },
+        "windows": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 2
+          }
+        },
+        "guard_points": {
+          "type": "integer",
+          "const": 2
+        },
+        "threshold_grid": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "number",
+            "minimum": 0.000001
+          }
+        },
+        "threshold": {
+          "type": "number",
+          "const": 2.7
+        },
+        "rearm_quiet_points": {
+          "type": "integer",
+          "const": 6
+        }
+      }
+    }
+  }
+}

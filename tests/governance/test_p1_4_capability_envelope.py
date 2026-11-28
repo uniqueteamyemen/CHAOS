@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 from chaos_governance_kernel.capability_envelope import (
     CapabilityViolation, assess_capability, load_envelope, require_capability
 )
+from p1_4_validation.c3.capability_gate import assess_c3_capability, load_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -151,6 +153,143 @@ class CapabilityEnvelopeTests(unittest.TestCase):
         with self.assertRaises(CapabilityViolation):
             require_capability("FOCuS", operation="online_detect", intended_role="online_detector",
                                observations=100, prebreak_observations=40, online=True)
+
+
+
+    def _valid_multiscale_gate_args(self):
+        profile = load_profile()
+        return {
+            "series_id": "PAYEMS",
+            "threshold": profile["series"]["PAYEMS"]["threshold"],
+            "observations": 260,
+            "prebreak_observations": 40,
+            "online": True,
+            "development_wilson_u95": 0.07360,
+            "holdout_wilson_u95": 0.06347,
+            "per_series_null_calibrated": True,
+            "valid_null_replicates": 2000,
+            "reset_rearm_implemented": True,
+        }
+
+    def test_multiscale_development_gate_fails_above_0_085(self):
+        args = self._valid_multiscale_gate_args()
+        args["development_wilson_u95"] = 0.08501
+        decision = assess_c3_capability(**args)
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn("C3_DEVELOPMENT_WILSON_U95_EXCEEDS_0_085", decision["reason_codes"])
+
+    def test_multiscale_holdout_gate_fails_above_0_10(self):
+        args = self._valid_multiscale_gate_args()
+        args["holdout_wilson_u95"] = 0.10001
+        decision = assess_c3_capability(**args)
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn("C3_HOLDOUT_WILSON_U95_EXCEEDS_0_10", decision["reason_codes"])
+
+    def test_multiscale_kernel_still_fails_above_its_0_10_target(self):
+        decision = assess_capability(
+            "CAUSAL_MULTISCALE_ADAPTIVE",
+            operation="online_detect", intended_role="online_detector",
+            observations=260, prebreak_observations=40, online=True,
+            context={
+                "per_series_null_calibrated": True,
+                "development_p0_wilson_upper": 0.10001,
+                "valid_null_replicates": 1000,
+                "reset_rearm_implemented": True,
+            },
+        )
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn("PER_SERIES_P0_UPPER_BOUND_EXCEEDS_TARGET", decision["reason_codes"])
+
+    def test_multiscale_kernel_rejects_fewer_than_950_null_replicates(self):
+        decision = assess_capability(
+            "CAUSAL_MULTISCALE_ADAPTIVE",
+            operation="online_detect", intended_role="online_detector",
+            observations=260, prebreak_observations=40, online=True,
+            context={
+                "per_series_null_calibrated": True,
+                "development_p0_wilson_upper": 0.08,
+                "valid_null_replicates": 949,
+                "reset_rearm_implemented": True,
+            },
+        )
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn("INSUFFICIENT_VALID_NULL_REPLICATES", decision["reason_codes"])
+
+    def test_multiscale_kernel_requires_verified_reset_rearm(self):
+        decision = assess_capability(
+            "CAUSAL_MULTISCALE_ADAPTIVE",
+            operation="online_detect", intended_role="online_detector",
+            observations=260, prebreak_observations=40, online=True,
+            context={
+                "per_series_null_calibrated": True,
+                "development_p0_wilson_upper": 0.08,
+                "valid_null_replicates": 1000,
+                "reset_rearm_implemented": False,
+            },
+        )
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn("RESET_REARM_REQUIRED", decision["reason_codes"])
+
+    def test_multiscale_unmitigated_slow_trough_is_rejected(self):
+        args = self._valid_multiscale_gate_args()
+        decision = assess_c3_capability(**args, active_failure_conditions=["cyclical_slow_troughs"])
+        self.assertEqual(decision["status"], "NOT_ELIGIBLE")
+        self.assertIn(
+            "KNOWN_FAILURE_CONDITION_UNMITIGATED:cyclical_slow_troughs",
+            decision["reason_codes"],
+        )
+
+    def test_multiscale_is_pilot_eligible_only_inside_all_declared_gates(self):
+        args = self._valid_multiscale_gate_args()
+        decision = assess_c3_capability(**args)
+        self.assertEqual(decision["status"], "PILOT_ELIGIBLE")
+        self.assertFalse(decision["authorizes_production"])
+        self.assertEqual(decision["c3_risk_gate"]["status"], "PASS")
+
+    def test_multiscale_profile_rejects_unregistered_series_and_wrong_threshold(self):
+        args = self._valid_multiscale_gate_args()
+        args["series_id"] = "NON_REGISTERED_SERIES"
+        decision = assess_c3_capability(**args)
+        self.assertIn("C3_PROFILE_SERIES_NOT_REGISTERED", decision["reason_codes"])
+        args = self._valid_multiscale_gate_args()
+        args["threshold"] = 2.8
+        decision = assess_c3_capability(**args)
+        self.assertIn("C3_FROZEN_THRESHOLD_MISMATCH", decision["reason_codes"])
+
+    def test_ten_existing_capabilities_and_common_controls_are_byte_semantically_unchanged(self):
+        doc = load_envelope()
+        self.assertEqual(set(doc["capabilities"]) - {"CAUSAL_MULTISCALE_ADAPTIVE"}, {
+            "FOCuS", "FOCUS_RESET_ARL_PILOT", "POST_QUIET_HUBER_MAD",
+            "POST_QUIET_HUBER_BARTLETT", "BOCPD", "R-FPOP", "Bartlett_LRV",
+            "A_FAST", "A_CONSENSUS", "A_FAST_BARTLETT_PILOT",
+        })
+        self.assertEqual(doc["common_controls"]["per_series_null_p0_target"], 0.10)
+        self.assertEqual(doc["common_controls"]["minimum_valid_null_replicates"], 950)
+        legacy = {
+            "common_controls": doc["common_controls"],
+            "capabilities": {
+                key: value for key, value in doc["capabilities"].items()
+                if key != "CAUSAL_MULTISCALE_ADAPTIVE"
+            },
+        }
+        digest = hashlib.sha256(json.dumps(
+            legacy, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")).hexdigest()
+        self.assertEqual(
+            digest,
+            "4b7323867544d58413997cfa5cdfc9b7feb6919d663bf707af46000ad1b0c6d5",
+        )
+
+    def test_multiscale_internal_validation_history_uses_only_four_allowed_fields(self):
+        spec = load_envelope()["capabilities"]["CAUSAL_MULTISCALE_ADAPTIVE"]
+        self.assertEqual(spec["pilot_enabled"], True)
+        self.assertEqual(spec["runtime_supported"], True)
+        self.assertEqual(spec["requires_reset"], True)
+        self.assertEqual(spec["requires_per_series_p0"], True)
+        self.assertEqual(spec["role"], "online_detector")
+        self.assertIn("cyclical_slow_troughs", spec["known_failure_conditions"])
+        for row in spec["validation_history"]:
+            self.assertEqual(set(row), {"evidence_id", "status", "validated_role", "note"})
 
 
 if __name__ == "__main__":

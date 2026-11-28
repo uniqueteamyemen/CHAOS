@@ -2,6 +2,14 @@ name: CHAOS P1.4 Capability Contract Gates
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/p1-4-c3-multiscale-envelope-v1
+    paths:
+      - '.github/workflows/p1-4-capability-gates.yml'
+      - 'p1_4_validation/c3/**'
+      - 'p1_4_validation/capability_envelope.json'
+      - 'tests/governance/test_p1_4_*.py'
 
 permissions:
   contents: read
@@ -19,18 +27,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile capability runtime
-        run: python -m py_compile chaos_governance_kernel/capability_envelope.py p1_4_validation/injection_runner.py p1_4_validation/run_evidence_pipeline.py
+      - name: Compile capability and C3 multiscale runtime
+        run: >-
+          python -m py_compile
+          chaos_governance_kernel/capability_envelope.py
+          p1_4_validation/injection_runner.py
+          p1_4_validation/run_evidence_pipeline.py
+          p1_4_validation/c3/causal_multiscale_adaptive.py
+          p1_4_validation/c3/capability_gate.py
       - name: Install pinned P1.4 engine runtime dependencies
         run: |
           python -m pip install "numpy==1.26.4" "pandas==2.2.3"
           python -m pip install -r real_data_stress_pipeline/requirements.txt
       - name: Run P1.4 capability, protocol and injection contract tests
         run: |
-          python -m unittest discover -s tests/governance -p 'test_p1_4_capability_envelope.py' -v
-          python -m unittest discover -s tests/governance -p 'test_p1_4_pilot_protocol.py' -v
-          python -m unittest discover -s tests/governance -p 'test_p1_4_injection_runner.py' -v
-          python -m unittest discover -s tests/governance -p 'test_p1_4_cohort_selection_manifest_binding.py' -v
+          python -m unittest discover -s tests/governance -p 'test_p1_4_*.py' -v
   calibrate-preflight:
     needs: contract-gates
     runs-on: ubuntu-latest
