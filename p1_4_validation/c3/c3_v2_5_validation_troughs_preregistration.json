@@ -1,0 +1,175 @@
+{
+  "schema_version": "1.0.0",
+  "protocol_id": "CHAOS_P1_4_C3_V2_5_VALIDATION_TROUGHS_2000X2_V1",
+  "experiment_id": "C3_V2_5_VALIDATION_TROUGHS_2000X2_V1",
+  "status": "PRE_REGISTERED",
+  "registered_date": "2026-11-28",
+  "purpose": "Single isolated validation run combining paired Development/Holdout calibration, circular moving-block residual stress, frozen-threshold injection power/delay/wrong-sign evaluation, and explicit peak/trough reporting on the immutable four-series first-release cohort.",
+  "source": {
+    "source_intake_run_id": "45757611871",
+    "source_artifact_id": 15088960800,
+    "source_artifact_name": "chaos-c3-v2-expanded-source-intake-45757611871-1",
+    "source_artifact_zip_sha256": "e9760015cad58c96171fb45c486345b8a4ded64f9c5379b59192e435366c45d3",
+    "normalized_tape_sha256": "f81a4e802e62ff5effaeae2240d1f3835d2e3650037887cdea4aaf79816959c1",
+    "evaluation_contract_path": "p1_4_validation/c3/c3_expanded_event_cohort_v2_2.json",
+    "evaluation_contract_sha256": "0da3b68ead082157eb586dd1952afc3f7006dc85bbc7edf2ef1e702951360d49",
+    "policy": "Reuse and verify the exact frozen artifact, all 219 raw-vintage batch hashes, normalized first-release tape and full v2.2 evaluation contract. No external acquisition, source mutation, interpolation or revised-value substitution."
+  },
+  "analysis": {
+    "target_series": ["UNRATE", "PAYEMS", "ICSA", "WCOILBRENTEU"],
+    "expected_event_series_pairs": 37,
+    "expected_episode_id_clusters": 10,
+    "direct_v2_4_comparison": {
+      "series": ["UNRATE", "PAYEMS", "ICSA"],
+      "event_series_pairs": 35,
+      "episode_id_clusters": 8,
+      "reference_v2_4_causal_multiscale_post_break_matches": 12,
+      "reference_v2_4_huber_mad_post_break_matches": 5,
+      "note": "Compute a separately filtered 35-pair/8-cluster result on the same run; the complete report also retains all 37 pairs/10 clusters."
+    },
+    "historical_matching": "Existing maximum-cardinality/minimum-absolute-calendar-lag one-to-one matcher; inclusive +/-12 calendar months; use first-release available_at only.",
+    "required_reporting": [
+      "Post-break matches and recall: detection_lag_days >= 0",
+      "Early-warning matches: detection_lag_days < 0, reported separately",
+      "Peak, trough and other-anchor breakdowns",
+      "Unmatched alarms per exposure year",
+      "35-pair/8-cluster comparison and 37-pair/10-cluster full cohort"
+    ],
+    "historical_results_are_diagnostic_only": true,
+    "no_causal_claim_from_calendar_matching": true,
+    "point_in_time_policy": "All score, scale, confirmation, rearm and reversal calculations use only observations at or before the scored index. Preserve available_at for all emitted hits."
+  },
+  "series_parameters": {
+    "UNRATE": {
+      "representation": "level",
+      "windows": [3, 6],
+      "baseline_points": 24,
+      "guard_points": 2,
+      "initial_quiet_points": 40,
+      "confirm_points": 2,
+      "scale": "MAD_40 of first differences ending strictly before the current window",
+      "reference_threshold_grid": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 9.0, 10.0, 12.0, 14.0],
+      "v2_5_threshold_grid": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 9.0, 10.0, 12.0, 14.0],
+      "v2_5_reversal_component": {
+        "cur_6m": "mean(x[t-5:t+1])",
+        "prev_6m": "mean(x[t-14:t-8])",
+        "guard_gap": 3,
+        "score_turn_down": "0.75 * max(0.0, (prev_6m - cur_6m) / same_causal_MAD_40_diffs_scale)",
+        "score_down": "max(excursion_down, score_turn_down)",
+        "development_calibration": "Recalibrate from the beginning on Development; open Holdout once at the selected threshold."
+      }
+    },
+    "PAYEMS": {
+      "representation": "first_difference",
+      "windows": [3, 12],
+      "baseline_points": 24,
+      "guard_points": 2,
+      "initial_quiet_points": 40,
+      "confirm_points": 2,
+      "rearm_quiet_points": 6,
+      "scale": "MAD_40 of first-difference values directly; do not difference again",
+      "reference_threshold_grid": [2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 10.0],
+      "v2_5_threshold_grid": [2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 10.0]
+    },
+    "ICSA": {
+      "representation": "level",
+      "windows": [4, 12],
+      "baseline_points": 24,
+      "guard_points": 3,
+      "initial_quiet_points": 40,
+      "confirm_points": 2,
+      "scale": "MAD_40 of first differences ending strictly before the current window",
+      "reference_threshold_grid": [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0],
+      "v2_5_threshold_grid": [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0]
+    },
+    "WCOILBRENTEU": {
+      "representation": "level",
+      "windows": [4, 12],
+      "baseline_points": 24,
+      "guard_points": 3,
+      "initial_quiet_points": 40,
+      "confirm_points": 2,
+      "scale": "MAD_40 of first differences ending strictly before the current window",
+      "reference_threshold_grid": [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0],
+      "v2_5_threshold_grid": [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0],
+      "additional_reference": "Legacy FOCuS, cadence-aware weekly 40-initial/20-rearm implementation; evaluated only on this series."
+    }
+  },
+  "arms": {
+    "Causal MultiScale v2.4 Reference": {
+      "kind": "causal_multiscale_reference",
+      "definition": "Exact v2.4 representation-specific score/detector equations and registered windows, baseline, guard, initial quiet, confirmation and PAYEMS rearm parameters above.",
+      "shared_development_holdout_paths": true
+    },
+    "Causal MultiScale v2.5 Reversal-Aware": {
+      "kind": "causal_multiscale_v2_5",
+      "definition": "Same as v2.4 Reference for PAYEMS, ICSA and WCOILBRENTEU; on UNRATE only, add the preregistered causal downward-turn component before calibration and detection.",
+      "shared_development_holdout_paths": true
+    },
+    "Post-Quiet Huber + MAD": {
+      "kind": "post_quiet_huber_mad",
+      "definition": "Existing detector and MAD statistic, imported read-only; quiet_points=40.",
+      "threshold_grid": [4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 50, 60, 70, 80, 90, 100, 110, 125, 150, 200, 250, 300],
+      "shared_development_holdout_paths": true
+    },
+    "FOCuS legacy (WCOILBRENTEU reference only)": {
+      "kind": "legacy_focus_weekly",
+      "definition": "Unmodified p1_4_validation.injection_runner.focus_reset_rearm; weekly cadence; 40 initial quiet points, 20 rearm points, maximum 12 alerts.",
+      "threshold_grid": [15, 20, 25, 30, 35, 40, 45, 50, 60, 75, 90, 110, 150, 175, 200, 225, 250, 275, 300, 325, 350, 400, 450, 500, 600, 800, 1000, 1200],
+      "series_scope": ["WCOILBRENTEU"],
+      "shared_development_holdout_paths": true
+    }
+  },
+  "null_protocol": {
+    "replicates_per_phase": 2000,
+    "minimum_valid_replicates": 1900,
+    "phases": ["development", "holdout"],
+    "seed_namespace": "CHAOS:C3_V2_5_VALIDATION_TROUGHS_2000X2_V1_PREREG_20261128",
+    "seed_identity": "SHA256(seed_namespace, normalized_tape_sha256, series_id, selected_AR_order, phase, replicate_index), first 64 bits as integer",
+    "null_generator": "Existing deterministic stable AR(p) residual-bootstrap generator; p=1..3 selected by minimum AIC using only the first 40 observations. Each generated trace is shared across all applicable arms.",
+    "paired_comparison": true,
+    "development_holdout_phase_separation": true,
+    "holdout_threshold_selection": false,
+    "holdout_opening_rule": "Select the lowest registered threshold meeting Development Wilson U95 <= 0.085; evaluate the selected threshold once on independent Holdout; never retune."
+  },
+  "risk_gates": {
+    "confidence_interval": "One-sided Wilson 95% upper bound",
+    "development_wilson_u95_max": 0.085,
+    "holdout_wilson_u95_max": 0.10,
+    "threshold_selection": "Lowest preregistered threshold meeting Development Wilson U95 <= 0.085",
+    "holdout_retuning": false,
+    "promotion_policy": "No automatic production promotion. Calibration, block-bootstrap stress, injection power and historical matching remain separate gates/results."
+  },
+  "block_bootstrap_stress": {
+    "enabled": true,
+    "phase": "block_bootstrap_stress",
+    "replicates_per_series": 2000,
+    "method": "Circular moving-block bootstrap of centered AR residuals from the fitted model on the first 40 observations; sample circular blocks with replacement and recursively generate AR(p) traces.",
+    "block_length_by_frequency": {
+      "Monthly": 4,
+      "Weekly": 8
+    },
+    "threshold_policy": "Use each calibrated Development threshold unchanged; no recalibration or retuning. Report block_bootstrap_p0 and one-sided Wilson U95."
+  },
+  "injection_benchmark": {
+    "enabled": true,
+    "grid_source": "Unmodified p1_4_validation.injection_runner.injection_grid(values)",
+    "case_count_per_series": 18,
+    "magnitude_sigma": [0.5, 1.0, 2.0],
+    "position_fraction": [0.3, 0.5, 0.7],
+    "direction": [-1, 1],
+    "threshold_policy": "Use only the frozen Development threshold for arms with Holdout VALIDATED; no re-calibration on injections.",
+    "metrics": ["detection_rate", "median_detection_delay", "wrong_sign_rate", "valid_case_count", "invalid_case_count"]
+  },
+  "immutability": {
+    "base_commit": "81b2508342de08ced373690c02ab5df2fe864f9a",
+    "isolated_branch": "experiment/c3-v2-5-validation-and-troughs-v1",
+    "main-phase2": "READ_ONLY",
+    "PR_70": "READ_ONLY_KEEP_OPEN_DRAFT",
+    "p2_b_benchmark/p2c_engine.py": "READ_ONLY",
+    "p1_4_validation/injection_runner.py": "READ_ONLY",
+    "A_FAST": "READ_ONLY",
+    "A_CONSENSUS": "READ_ONLY",
+    "frozen_source_artifact": "READ_ONLY"
+  }
+}

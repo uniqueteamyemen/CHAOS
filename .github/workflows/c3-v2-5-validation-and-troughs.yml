@@ -1,0 +1,157 @@
+name: CHAOS C3 v2.5 — Validation and Troughs
+
+on:
+  push:
+    branches:
+      - experiment/c3-v2-5-validation-and-troughs-v1
+    paths:
+      - '.github/workflows/c3-v2-5-validation-and-troughs.yml'
+      - 'p1_4_validation/c3/causal_multiscale_v25.py'
+      - 'p1_4_validation/c3/c3_v2_5_validation_troughs_preregistration.json'
+      - 'p1_4_validation/c3/prepare_c3_v2_5_source.py'
+      - 'p1_4_validation/c3/run_c3_v2_5_validation_troughs.py'
+      - 'p1_4_validation/c3/summarize_c3_v2_5_report.py'
+      - 'tests/governance/test_c3_v2_5_validation_troughs.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chaos-c3-v2-5-validation-and-troughs
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: '1'
+      PYTHONHASHSEED: '0'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      SOURCE_INTAKE_RUN_ID: '45757611871'
+      SOURCE_ARTIFACT_ID: '15088960800'
+      SOURCE_ARTIFACT_NAME: chaos-c3-v2-expanded-source-intake-45757611871-1
+      SOURCE_ARTIFACT_SHA256: e9760015cad58c96171fb45c486345b8a4ded64f9c5379b59192e435366c45d3
+      SOURCE_TAPE_SHA256: f81a4e802e62ff5effaeae2240d1f3835d2e3650037887cdea4aaf79816959c1
+      EVALUATION_CONTRACT_SHA256: 0da3b68ead082157eb586dd1952afc3f7006dc85bbc7edf2ef1e702951360d49
+      BASE_COMMIT: 81b2508342de08ced373690c02ab5df2fe864f9a
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce isolated branch, base ancestry, protected paths and frozen protocol
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/experiment/c3-v2-5-validation-and-troughs-v1"
+          git merge-base --is-ancestor "$BASE_COMMIT" "$GITHUB_SHA"
+          changed="$(git diff --name-only "$BASE_COMMIT" "$GITHUB_SHA")"
+          if printf '%s\n' "$changed" | grep -E '^(p2_b_benchmark/p2c_engine\.py|p1_4_validation/injection_runner\.py|structural_engine/|A_FAST(/|$)|A_CONSENSUS(/|$))'; then
+            echo "C3_V2_5_PROTECTED_PATH_CHANGED" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$changed" | grep -E '^(main-phase2|PR-70)(/|$)'; then
+            echo "C3_V2_5_PROTECTED_REF_MARKER_CHANGED" >&2
+            exit 1
+          fi
+          echo "$EVALUATION_CONTRACT_SHA256  p1_4_validation/c3/c3_expanded_event_cohort_v2_2.json" | sha256sum -c -
+          python - <<'PY'
+          import json
+          p = json.load(open("p1_4_validation/c3/c3_v2_5_validation_troughs_preregistration.json", encoding="utf-8"))
+          assert p["status"] == "PRE_REGISTERED"
+          assert p["source"]["source_intake_run_id"] == "45757611871"
+          assert p["source"]["source_artifact_id"] == 15088960800
+          assert p["null_protocol"]["replicates_per_phase"] == 2000
+          assert p["null_protocol"]["seed_namespace"] == "CHAOS:C3_V2_5_VALIDATION_TROUGHS_2000X2_V1_PREREG_20261128"
+          assert p["risk_gates"]["development_wilson_u95_max"] == 0.085
+          assert p["risk_gates"]["holdout_wilson_u95_max"] == 0.10
+          assert p["analysis"]["expected_event_series_pairs"] == 37
+          assert p["analysis"]["expected_episode_id_clusters"] == 10
+          assert p["series_parameters"]["WCOILBRENTEU"]["reference_threshold_grid"] == [2.5,3.0,3.5,4.0,4.5,5.0,5.5,6.0,6.5,7.0,8.0,9.0,10.0,12.0,14.0]
+          assert p["series_parameters"]["PAYEMS"]["reference_threshold_grid"] == [2.5,2.6,2.7,2.8,2.9,3.0,3.5,4.0,4.5,5.0,5.5,6.0,7.0,8.0,10.0]
+          print("C3_V2_5_PREREGISTRATION_AND_IMMUTABILITY_VERIFIED")
+          PY
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          check-latest: false
+
+      - name: Install frozen runtime dependencies and pytest
+        run: |
+          python -m pip install -r real_data_stress_pipeline/requirements.txt
+          python -m pip install pytest
+
+      - name: Verify exact frozen GitHub artifact metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT_ID" > /tmp/c3-v2-5-source-artifact.json
+          python - <<'PY'
+          import json, os
+          artifact = json.load(open("/tmp/c3-v2-5-source-artifact.json", encoding="utf-8"))
+          assert artifact["id"] == int(os.environ["SOURCE_ARTIFACT_ID"])
+          assert artifact["name"] == os.environ["SOURCE_ARTIFACT_NAME"]
+          assert artifact["digest"] == "sha256:" + os.environ["SOURCE_ARTIFACT_SHA256"]
+          assert artifact["expired"] is False
+          assert int(artifact["workflow_run"]["id"]) == int(os.environ["SOURCE_INTAKE_RUN_ID"])
+          print("C3_V2_5_EXACT_SOURCE_ARTIFACT_VERIFIED")
+          PY
+
+      - name: Download exact frozen source intake artifact (no acquisition)
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.SOURCE_ARTIFACT_NAME }}
+          run-id: ${{ env.SOURCE_INTAKE_RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/c3-v2-5-source
+
+      - name: Verify and deterministically repack frozen source bundle
+        run: python p1_4_validation/c3/prepare_c3_v2_5_source.py
+
+      - name: Compile and run v2.5 governance tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            p1_4_validation/c3/causal_multiscale_v25.py \
+            p1_4_validation/c3/prepare_c3_v2_5_source.py \
+            p1_4_validation/c3/run_c3_v2_5_validation_troughs.py \
+            p1_4_validation/c3/summarize_c3_v2_5_report.py \
+            tests/governance/test_c3_v2_5_validation_troughs.py
+          python -m pytest -q \
+            tests/governance/test_c3_v2_5_validation_troughs.py \
+            tests/governance/test_c3_v2_4_multiscale_adaptive.py
+
+      - name: Execute single C3 v2.5 validation run — calibration, block stress and injection
+        run: |
+          set -euo pipefail
+          python p1_4_validation/c3/run_c3_v2_5_validation_troughs.py \
+            --source-zip /tmp/c3-v2-5-frozen-source.zip \
+            --contract p1_4_validation/c3/c3_expanded_event_cohort_v2_2.json \
+            --protocol p1_4_validation/c3/c3_v2_5_validation_troughs_preregistration.json \
+            --expected-source-run-id "$SOURCE_INTAKE_RUN_ID" \
+            --replicates 2000 \
+            --output-dir artifacts/p1_4/c3/v2_5_validation_troughs
+
+      - name: Publish C3 v2.5 result summary
+        if: always()
+        run: python p1_4_validation/c3/summarize_c3_v2_5_report.py
+
+      - name: Upload C3 v2.5 evaluation and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-c3-v2-5-validation-troughs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/p1_4/c3/v2_5_validation_troughs/C3_V2_5_VALIDATION_EVALUATION.json
+            artifacts/p1_4/c3/v2_5_validation_troughs/C3_V2_5_VALIDATION_MANIFEST.json
+            artifacts/p1_4/c3/v2_5_validation_troughs/C3_V2_5_VALIDATION_SUMMARY.md
+          retention-days: 90
+          if-no-files-found: error
