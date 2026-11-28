@@ -25,6 +25,8 @@ from urllib.request import Request, urlopen
 EIA_ARCHIVE = "https://www.eia.gov/petroleum/supply/weekly/archive/"
 EIA_RELEASE_PAGE = "https://www.eia.gov/petroleum/supply/weekly/"
 FRED_ENDPOINT = "https://api.stlouisfed.org/fred/series/observations"
+FRED_REALTIME_START = "1776-07-04"
+FRED_REALTIME_END = "9999-12-31"
 GDELT_LASTUPDATE = "https://data.gdeltproject.org/gdeltv2/lastupdate.txt"
 NOAA_VERSION = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-version.txt"
 SAMPLE_YEARS = (2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026)
@@ -401,6 +403,8 @@ def probe_fred(
             "file_type": "json",
             "observation_start": observation_start,
             "observation_end": observation_end,
+            "realtime_start": FRED_REALTIME_START,
+            "realtime_end": FRED_REALTIME_END,
             "sort_order": "asc",
             "limit": "100000",
             "offset": "0",

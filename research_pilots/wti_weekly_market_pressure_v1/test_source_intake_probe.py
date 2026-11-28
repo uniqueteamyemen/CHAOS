@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 import source_intake_probe as probe
 
@@ -76,8 +77,13 @@ class SourceIntakeProbeTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(probe, "FRED_SERIES", ("WCOILWTICO",)):
-                with patch.object(probe, "urlopen", return_value=FakeResponse(json.dumps(payload).encode("utf-8"))):
+                with patch.object(probe, "urlopen", return_value=FakeResponse(json.dumps(payload).encode("utf-8"))) as mocked:
                     result = probe.probe_fred(SECRET, "2012-01-01", "2026-11-28", Path(temp_dir))
+        request = mocked.call_args.args[0]
+        query = parse_qs(urlsplit(request.full_url).query)
+        self.assertEqual(query["realtime_start"], ["1776-07-04"])
+        self.assertEqual(query["realtime_end"], ["9999-12-31"])
+        self.assertEqual(query["output_type"], ["4"])
         self.assertEqual(result["status"], "READ")
         series = result["series"]["WCOILWTICO"]
         self.assertEqual(series["initial_release_date_count"], 2)
