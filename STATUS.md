@@ -102,4 +102,21 @@
 **قاعدة الحالة:** عند أي تعارض بين هذا الملف وملخص محادثة أو فرع غير مدمج، تُقرأ الملفات الحالية من `main-phase2` ويُحدّث هذا الملف بدليل وcommit محددين.
 
 
-**فرع العمل الحالي:** `feat/p1-4-capability-envelope-pilot-v1-20261125` (مبني من `main-phase2@86cb8e5`).
+**فرع العمل الحالي:** `feat/p1-4-c3-multiscale-envelope-v1` (فرع تكامل معزول مشتق من `feat/p1-4-capability-envelope-pilot-v1-20261125@3f6fd099149a36cf4575427355c74c55af6488ed`). لم يُدمج في `main-phase2`.
+
+
+## 20. تكامل C3 v2.4 MultiScale داخل P1.4 — 2026-11-28
+
+**الحالة: IMPLEMENTED_ON_ISOLATED_BRANCH — PRODUCTION_NOT_AUTHORIZED**
+
+- فرع التكامل: `feat/p1-4-c3-multiscale-envelope-v1`.
+- نقطة الاشتقاق: `feat/p1-4-capability-envelope-pilot-v1-20261125@3f6fd099149a36cf4575427355c74c55af6488ed`.
+- نقل انتقائي من مصدر C3 v2.4: `causal_multiscale_adaptive.py` وعقد `c3_expanded_event_cohort_v2_2.json` فقط، مع ملف profile منفصل وSchema وبوابة C3.
+- التسجيل الجديد الوحيد في capability registry هو `CAUSAL_MULTISCALE_ADAPTIVE`. بقيت القدرات العشر السابقة و`common_controls` دون تغيير دلالي؛ هدف Kernel بقي 0.10 والحد الأدنى 950 null replicates.
+- يفرض profile Development Wilson U95 ≤ 0.085 وHoldout Wilson U95 ≤ 0.10 قبل استدعاء Kernel. يبقى الاستخدام لكل سلسلة مع AR/null calibration مستقل وعتبة مجمدة.
+- حدود الاستخدام: `cyclical_slow_troughs` و`gradual_recovery` خارج مظروف القدرة؛ لا تفويض إنتاج.
+- الأدلة المسجلة منفصلة: Source Intake #45757611871، v2.4 الأصلي #46070505897، والـv2.4 Reference الموسع ضمن تشغيل التحقق #46166262807. لا يُفعّل v2.5 Reversal-Aware أو Calibrated BOCPD أو Slope-Shift v2.3.
+- التحقق في GitHub Actions على commit التنفيذ `d23e377797881a3419a06c477a62cc2fed87457a`: run #46171293583، نتيجة success؛ py_compile نجح، واجتازت 70 وحدة اختبار جميعها. هذا التشغيل كان push-triggered، مع الاحتفاظ بمدخل workflow_dispatch.
+- ملفات الحماية الأربع بقيت مطابقة لبصماتها قبل التعديل. لم يُعدّل `main-phase2` ولم يتغير PR #70.
+
+هذا التكامل ما زال على فرع منفصل للمراجعة؛ لا يغير خط الأساس المدمج ولا يمنح صلاحية إنتاج.
