@@ -14,7 +14,7 @@ or a directional price forecast.
 ## First executable step
 
 The source-intake workflow samples the official EIA WPSR archive across 2012–2026,
-retaining original Table 4 CSV snapshots and Table 11 snapshots where the issue still publishes that legacy table. It probes
+retaining original Table 1 and Table 4 CSV snapshots, plus Table 11 where an issue still publishes that legacy table. It probes
 FRED/ALFRED using `output_type=4` (initial-release observations only), and records whether
 GDELT and NOAA feeds are reachable. It does not build a feature panel or run P4.
 

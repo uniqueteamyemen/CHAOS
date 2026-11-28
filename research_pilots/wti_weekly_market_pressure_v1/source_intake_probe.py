@@ -173,14 +173,18 @@ def parse_eia_issue(issue: dict[str, str], raw_root: Path) -> dict[str, Any]:
         row_html = table4_row.group(0)
         # In the current EIA matrix: cells 0/1 are row number/title,
         # cells 2/3 belong to 10:30 a.m., and cell 4 belongs to 1:00 p.m.
-        cells = re.findall(r"<td\b", row_html, re.IGNORECASE)
-        csv_match = re.search(r"<td\b[^>]*>.*?table4\.csv.*?</td>", row_html, re.IGNORECASE | re.DOTALL)
-        if csv_match:
-            release_cell_index = len(re.findall(r"<td\b", row_html[:csv_match.start()], re.IGNORECASE))
+        # Keep complete cells separate; a broad regex starting at cell zero
+        # can span into later cells and misidentify the release-time column.
+        cells = re.findall(r"<td\\b[^>]*>.*?</td>", row_html, re.IGNORECASE | re.DOTALL)
+        for index, cell_html in enumerate(cells):
+            if "table4.csv" not in cell_html.lower():
+                continue
+            release_cell_index = index
             if release_cell_index in (2, 3):
                 release_time = "10:30 AM"
             elif release_cell_index == 4:
                 release_time = "1:00 PM"
+            break
 
     release_at_utc = None
     if release_time:
