@@ -1,0 +1,12 @@
+LOCAL VALIDATION PACKAGE — NOT YET COMMITTED TO GITHUB
+
+Validated locally:
+- f1_wti_panel_pipeline.py compiles
+- 11 unit tests pass
+- Bundle SHA256: 202c7ba479c091ee132f572a5f22589df08c074cc623cb11364ff62d07fe577e
+- Pipeline SHA256: 6dac5f1d0b33b701bac5d425e7522f413577c0c407968f1b9663562548a35d63
+- Test SHA256: 921b4476c7fd64474a887207b069d3dc5f9ea65195c3ed3c280f229ee8dc7381
+
+The local fixture replay uses 16 sampled EIA issues only. It is NOT the full archive, is not panel-ready, and correctly blocks model experiments because it has only 6 eligible decision points.
+
+The full EIA collection and model comparison workflow has not been run. The repository branch remains at its previous commit until this package is committed and pushed.
