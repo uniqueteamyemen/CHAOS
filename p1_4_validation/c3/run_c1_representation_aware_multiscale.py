@@ -515,16 +515,12 @@ def aggregate_matched(rows: list[dict[str, Any]], arm: str, metric_name: str) ->
     baseline_values = []
     matched_cases = 0
     for row in rows:
-        c3 = row["injection_summary"]["recall"]
         baseline = row["baseline_matched_to_c3_evaluated_cases"].get(arm, {}).get(metric_name)
-        if c3 is None or baseline is None or baseline.get("recall") is None:
+        if baseline is None or baseline.get("recall") is None or baseline.get("c3_recall_on_common_cases") is None:
             continue
-        c3_values.append(float(c3))
+        c3_values.append(float(baseline["c3_recall_on_common_cases"]))
         baseline_values.append(float(baseline["recall"]))
-        matched_cases += min(
-            int(row["injection_summary"]["valid_injection_denominator"]),
-            int(baseline["valid_injection_denominator"]),
-        )
+        matched_cases += int(baseline["valid_injection_denominator"])
     if not c3_values:
         return {"series_count": 0, "matched_case_count": 0, "mean_c3_series_recall": None, "mean_baseline_series_recall": None, "mean_delta_percentage_points": None}
     c3_mean = float(np.mean(c3_values))
