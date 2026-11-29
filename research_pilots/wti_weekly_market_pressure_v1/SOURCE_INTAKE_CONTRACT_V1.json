@@ -1,0 +1,96 @@
+{
+  "contract_id": "CHAOS_WTI_WEEKLY_SOURCE_INTAKE_CONTRACT_V1",
+  "version": "1.0.0",
+  "status": "FROZEN_FOR_READ_ONLY_SOURCE_PREFLIGHT",
+  "target_contract": "F1_TARGET_CONTRACT_V1.json",
+  "source_intake": {
+    "eia_wpsr": {
+      "required_for_first_panel": true,
+      "archive_index": "https://www.eia.gov/petroleum/supply/weekly/archive/",
+      "archive_scope_start_year": 2012,
+      "sampled_years": [
+        2012,
+        2014,
+        2016,
+        2018,
+        2020,
+        2022,
+        2024,
+        2026
+      ],
+      "raw_tables": [
+        {
+          "name": "table1.csv",
+          "required": true,
+          "role": "U.S. petroleum balance sheet, weekly flow/supply features"
+        },
+        {
+          "name": "table4.csv",
+          "required": true,
+          "role": "Weekly crude oil and petroleum product stocks"
+        },
+        {
+          "name": "table11.csv",
+          "required": false,
+          "role": "Legacy spot-price table; absent from newer issue redesigns"
+        }
+      ],
+      "role": "Weekly crude inventory/supply features and spot-price source reconciliation.",
+      "versioning": "One archived report page and its tables per issue/release date.",
+      "availability": {
+        "release_date": "Parse the explicit Release Date on each issue page and require an exact match with the archive URL issue date.",
+        "exact_time": "Only when the issue page explicitly publishes a Released at matrix, map the Table 4 CSV cell to its displayed release-time column and convert with America/New_York daylight-saving rules.",
+        "date_only": "For archive issues with no publication clock, preserve the verified release date as DATE_ONLY and leave available_at null. Never fabricate a timestamp.",
+        "as_of_admission": "A date-only EIA vintage is admitted only when decision_date is strictly later than release_date; same-date admission is prohibited."
+      }
+    },
+    "fred_alfred": {
+      "required_for_multi_domain_panel": true,
+      "api_key_secret": "FRED_API_KEY",
+      "series": [
+        "WCOILWTICO",
+        "DTWEXBGS",
+        "DGS10"
+      ],
+      "endpoint": "https://api.stlouisfed.org/fred/series/observations",
+      "output_type": 4,
+      "realtime_period": {
+        "realtime_start": "same as observation_start",
+        "realtime_end": "same as observation_end",
+        "purpose": "Restrict first-release lookup to the target observation range. If a requested real-time window exceeds FRED's 2,000-vintage limit for output_type=4, recursively bisect it into contiguous, nonoverlapping date windows and merge by observation date; never use latest-revised output."
+      },
+      "role": "Initial-release WTI target history and macro-financial candidate features.",
+      "rejection_rule": "If the API key is absent, fails the documented key format, is rejected by FRED, output_type is not 4, any non-missing observation lacks a valid realtime_start date, or only latest revised observations can be retrieved, do not admit these observations to a point-in-time panel.",
+      "vintage_date_semantics": "For output_type=4, preserve realtime_start as the initial-release date at date precision. ALFRED intentionally omits realtime_end for this output type; do not require or fabricate it. The query realtime period is restricted to the observation range and split into contiguous nonoverlapping windows if the 2,000-vintage limit is reached. Never coerce dates to midnight or claim intraday availability.",
+      "as_of_admission": "A date-only ALFRED vintage may enter a decision only when decision_date is strictly later than realtime_start; same-date admission is prohibited."
+    },
+    "gdelt": {
+      "required_for_first_panel": false,
+      "current_feed_probe": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "role": "Candidate event source only.",
+      "rejection_rule": "Latest-feed reachability does not establish historical raw coverage or point-in-time completeness."
+    },
+    "noaa_ghcnd": {
+      "required_for_first_panel": false,
+      "version_probe": "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-version.txt",
+      "role": "Candidate climate/station source only.",
+      "rejection_rule": "Current version file alone does not establish historical version availability; do not use latest-only records as historical vintages."
+    }
+  },
+  "integrity": {
+    "sha256_each_raw_response": true,
+    "retain_raw_issue_files": true,
+    "source_urls_and_retrieval_utc_required": true,
+    "no_experiments_tree_writes": true,
+    "no_main_phase2_writes": true,
+    "no_panel_or_model_claim_from_preflight": true
+  },
+  "status_semantics": {
+    "SOURCE_PREFLIGHT_COMPLETE": "Required EIA and FRED access and version metadata are available for the sampled history.",
+    "PARTIAL_SOURCE_ACCESS": "Some sources can be read, but one or more required sources or vintage metadata are absent.",
+    "BLOCKED_CREDENTIAL": "FRED_API_KEY is absent or FRED rejects it; no latest-only fallback is allowed and further series requests are suppressed.",
+    "BLOCKED_CREDENTIAL_FORMAT": "FRED_API_KEY does not match the documented 32-character lowercase alphanumeric format; no FRED request is made.",
+    "BLOCKED_REQUEST": "FRED rejected the request; subsequent series requests are suppressed until the request contract is corrected.",
+    "BLOCKED_SOURCE_SEMANTICS": "Source bytes are accessible but release/availability semantics are not sufficient for As-Of admission."
+  }
+}

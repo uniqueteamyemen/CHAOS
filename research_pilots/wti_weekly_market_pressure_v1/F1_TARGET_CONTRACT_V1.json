@@ -1,0 +1,109 @@
+{
+  "contract_id": "CHAOS_F1_WTI_WEEKLY_REALIZED_VOLATILITY_V1",
+  "schema_version": "1.0.0",
+  "status": "PREPARED_PENDING_SOURCE_INTAKE_AND_ENGINE1_HANDOFF",
+  "scope": {
+    "repository": "uniqueteamyemen/CHAOS",
+    "base_ref": "main-phase2",
+    "base_commit": "1042c68e6499eaaf3a5d386bd212e5a0aeaf4497",
+    "work_branch": "feat/f1-wti-weekly-market-pressure-v1",
+    "authority": "Target specification only; does not activate Engine 2 or waive P3/P4/P5/P6/E1 gates."
+  },
+  "target": {
+    "id": "wti_weekly_forward_realized_volatility_4w",
+    "domain": "energy_market",
+    "series_id": "WCOILWTICO",
+    "series_name": "WTI Cushing spot price",
+    "source": "EIA Spot Prices via FRED/ALFRED initial-release observations; EIA WPSR Table 11 archive as source reconciliation",
+    "native_frequency": "weekly",
+    "observation_period_semantics": "weekly_ending_friday",
+    "unit": "USD_per_barrel",
+    "outcome_type": "continuous_realized_volatility_proxy",
+    "formula": "sqrt(sum((ln(P[t+j] / P[t+j-1]))^2 for j=1..4))",
+    "horizon": {
+      "count": 4,
+      "unit": "weekly_observations",
+      "definition": "Four consecutive weekly observation-to-observation WTI log returns immediately after the decision anchor week."
+    },
+    "interpretation_limit": "A market-turbulence proxy, not a verified supply disruption, geopolitical event, causal effect, or directional price forecast."
+  },
+  "decision_clock": {
+    "anchor": "EIA Weekly Petroleum Status Report issue associated with the WTI week-ending Friday",
+    "decision_time_rule": "00:00:00 UTC on the first Monday strictly after the documented EIA release date",
+    "rule_reason": "A conservative weekly decision cut that occurs after the entire source release date; it deliberately sacrifices some same-week reaction time to avoid inventing an intraday publication timestamp.",
+    "release_date_only_handling": "Keep source release date and source timestamp precision separately. Do not fabricate an exact source available_at. Admit date-precision vintages only when the decision cut is strictly later than the release date and the source contract supports the date-vintage interpretation.",
+    "future_data_policy": "Predictors must be available by decision_time. Outcome observations after the anchor week are labels only and are not available to feature construction."
+  },
+  "eligibility": {
+    "minimum_complete_decision_points": 250,
+    "preferred_observation_range": "250_to_1000_plus_weekly_points",
+    "no_imputation": true,
+    "no_forward_fill": true,
+    "no_interpolation": true,
+    "no_future_revision_substitution": true,
+    "missing_week_policy": "retain_as_missing_and_exclude_only_the_affected_decision_or_feature",
+    "overlapping_target_policy": "four-week outcomes overlap across adjacent weekly origins; statistical uncertainty must use time-block-aware methods and train/test boundaries must purge at least four weeks.",
+    "target_label_requirements": [
+      "five consecutive WTI weekly prices: anchor plus four future weekly observations",
+      "positive finite prices",
+      "verified source lineage and observation dates",
+      "label availability recorded separately from decision-time features"
+    ]
+  },
+  "candidate_feature_families": [
+    {
+      "family": "energy_supply_and_inventory",
+      "source": "EIA Weekly Petroleum Status Report",
+      "candidate_assets": [
+        "Table 4 crude and petroleum product stocks",
+        "Table 1 petroleum balance sheet",
+        "Table 11 spot prices"
+      ],
+      "admission": "Only original issue-level archived tables with release-date evidence; preserve each issue as a source vintage."
+    },
+    {
+      "family": "macro_financial",
+      "source": "FRED/ALFRED",
+      "candidate_series": [
+        "DTWEXBGS",
+        "DGS10"
+      ],
+      "admission": "Initial-release or vintage-specific observations only. A latest revised FRED download is not point-in-time eligible."
+    },
+    {
+      "family": "geopolitical_events",
+      "source": "GDELT 2.0",
+      "candidate_asset": "raw event stream with DATEADDED/first-recorded timestamp",
+      "admission": "Deferred until historical raw-event retrieval, event identity, availability semantics, and processing coverage are proven. DOC article-count timelines are not substitutes for raw events."
+    },
+    {
+      "family": "climate_environment",
+      "source": "NOAA GHCN-Daily",
+      "candidate_asset": "station-native observations and archived dataset versions",
+      "admission": "Deferred until historical source-version retrieval and point-in-time availability are demonstrated; latest-only GHCN snapshots are not enough."
+    }
+  ],
+  "downstream_screen": {
+    "sequence": [
+      "single_series_persistence_baseline",
+      "single_series_AR_baseline",
+      "lagged_linear_multivariate_screen",
+      "Granger_only_if_assumptions_and_sample_support"
+    ],
+    "comparison": "Rolling out-of-sample comparison using identical decision origins against persistence and AR baselines.",
+    "primary_metric": "MAE_on_the_same_valid_OOS_origins",
+    "secondary_metrics": [
+      "RMSE",
+      "variance_forecast_QLIKE_if_a_variance_forecast_is_used"
+    ],
+    "uncertainty": "Paired moving-block bootstrap over OOS origins; account for four-week overlapping outcomes.",
+    "decision": "Proceed only if the multivariate candidate adds repeatable OOS value over the strongest single-series baseline. Otherwise stop this target/feature set without expanding model complexity.",
+    "causality_language": "Lagged association and Granger predictability are not claims of physical causality."
+  },
+  "stage_boundary": {
+    "current_stage": "F1_TARGET_PREPARATION_AND_SOURCE_INTAKE",
+    "formal_engine2_activation": false,
+    "p3_p4_p5_p6_e1_required_before_engine2": true,
+    "production_authorized": false
+  }
+}
