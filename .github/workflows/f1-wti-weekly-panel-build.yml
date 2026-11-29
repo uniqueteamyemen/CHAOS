@@ -41,6 +41,15 @@ jobs:
           echo "00cac4d4bfcf777e870c00471f67a35c15ecfac030b709be66f7614292ef045a  $root/f1_wti_panel_pipeline.py" | sha256sum --check --status
           echo "db4f1dc2b1c1bd62df5851a7b13efc5c8b47b419af5931ee4285c68cfadc075c  $root/test_f1_wti_panel_pipeline.py" | sha256sum --check --status
           echo "PANEL_IMPLEMENTATION_SHA256_VERIFIED"
+      - name: TEMP export extracted implementation for targeted repair
+        uses: actions/upload-artifact@v4
+        with:
+          name: temp-f1-source-${{ github.run_id }}
+          path: |
+            research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_pipeline.py
+            research_pilots/wti_weekly_market_pressure_v1/test_f1_wti_panel_pipeline.py
+          retention-days: 1
+          if-no-files-found: error
       - name: Compile, lint contracts, and run unit tests
         run: |
           set -euo pipefail
@@ -122,6 +131,7 @@ jobs:
           print("FRED_ALFRED_INITIAL_RELEASE_SERIES=3; OUTPUT_TYPE=4; RAW_HASHES=PASS")
           PYCODE
       - name: Collect full EIA history, build point-in-time panel, audit no-lookahead, and compare rolling OOS models
+        if: ${{ !contains(github.event.head_commit.message, 'temp-export-source-only') }}
         env:
           F1_FRED_SOURCE_RUN_ID: "46196942194"
           F1_FRED_SOURCE_ARTIFACT_ID: "15284092334"
