@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/f1-wti-weekly-panel-build.yml
       - research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_implementation.tar.xz
+      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_eia_pipeline.patch
+      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_eia_tests.patch
       - research_pilots/wti_weekly_market_pressure_v1/F1_TARGET_CONTRACT_V1.json
       - research_pilots/wti_weekly_market_pressure_v1/SOURCE_INTAKE_CONTRACT_V1.json
 
@@ -38,18 +40,13 @@ jobs:
           root=research_pilots/wti_weekly_market_pressure_v1
           echo "194497293d78d99bb89eaf6e0ce9ea3e2d5c00811f02ca52a2185fe7b1ed510c  $root/f1_wti_panel_implementation.tar.xz" | sha256sum --check --status
           tar -xJf "$root/f1_wti_panel_implementation.tar.xz" -C "$root"
-          echo "00cac4d4bfcf777e870c00471f67a35c15ecfac030b709be66f7614292ef045a  $root/f1_wti_panel_pipeline.py" | sha256sum --check --status
-          echo "db4f1dc2b1c1bd62df5851a7b13efc5c8b47b419af5931ee4285c68cfadc075c  $root/test_f1_wti_panel_pipeline.py" | sha256sum --check --status
+          echo "1b614baff19f61902c355af5f37ff70bed24240cc7ac14f25b8b59b9c53eb17f  $root/f1_wti_eia_pipeline.patch" | sha256sum --check --status
+          echo "25063049164cf00b37b394d80f69067726e5665bceba94a0b25771617797425b  $root/f1_wti_eia_tests.patch" | sha256sum --check --status
+          (cd "$root" && git apply --check f1_wti_eia_pipeline.patch && git apply -p1 f1_wti_eia_pipeline.patch)
+          (cd "$root" && git apply --check f1_wti_eia_tests.patch && git apply -p1 f1_wti_eia_tests.patch)
+          echo "85a094938f5da5fece589ebe06c97bade5578771c60cf58036aa137c9c252b40  $root/f1_wti_panel_pipeline.py" | sha256sum --check --status
+          echo "8dc5b6735cbf1639d6175c86fcbd6338036969245b33a76a42486fa514f4dc09  $root/test_f1_wti_panel_pipeline.py" | sha256sum --check --status
           echo "PANEL_IMPLEMENTATION_SHA256_VERIFIED"
-      - name: TEMP export extracted implementation for targeted repair
-        uses: actions/upload-artifact@v4
-        with:
-          name: temp-f1-source-${{ github.run_id }}
-          path: |
-            research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_pipeline.py
-            research_pilots/wti_weekly_market_pressure_v1/test_f1_wti_panel_pipeline.py
-          retention-days: 1
-          if-no-files-found: error
       - name: Compile, lint contracts, and run unit tests
         run: |
           set -euo pipefail
@@ -131,7 +128,6 @@ jobs:
           print("FRED_ALFRED_INITIAL_RELEASE_SERIES=3; OUTPUT_TYPE=4; RAW_HASHES=PASS")
           PYCODE
       - name: Collect full EIA history, build point-in-time panel, audit no-lookahead, and compare rolling OOS models
-        if: ${{ !contains(github.event.head_commit.message, 'temp-export-source-only') }}
         env:
           F1_FRED_SOURCE_RUN_ID: "46196942194"
           F1_FRED_SOURCE_ARTIFACT_ID: "15284092334"
