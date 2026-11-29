@@ -1,40 +1,50 @@
-# CHAOS F1 — WTI weekly forward realized volatility
+# CHAOS F1 WTI — One-Shot Closure v2
 
-This isolated pilot stays on `feat/f1-wti-weekly-market-pressure-v1`; it does not modify `main-phase2`, the frozen CHAOS baselines, or `experiments/**`.
+## Scope and immutable boundaries
 
-## Frozen target and source clock
+This isolated closure run is based on `feat/f1-wti-weekly-market-pressure-v1@57fb3846bb65a2c9db8cfb5b812d11d3a3275e85` and runs only on `experiment/f1-wti-weekly-closure-v2`. It does not modify `main-phase2`, the reference branch, or any `experiments/**`, `p2_b_benchmark/**`, or `p1_4_validation/**` paths.
 
-The target is four-week forward realized volatility of weekly WTI Cushing spot prices (`WCOILWTICO`):
+The target remains four-week forward realized volatility of weekly WTI Cushing spot prices (`WCOILWTICO`):
 
 `sqrt(sum((ln(P[t+j] / P[t+j-1]))^2 for j=1..4))`
 
-It is a market-turbulence proxy, not a verified physical disruption, causal effect, or directional price forecast. A decision cut is 00:00 UTC on the first Monday strictly after the verified EIA WPSR release date. Date-only EIA/ALFRED vintages are admitted only when their release date is strictly earlier than the decision date. Same-day values are excluded. No imputation, interpolation, revised-value substitution, or blind forward-fill is allowed.
+The target, EIA decision clock, strict `As-Of < decision_date` rules, and label maturity requirement are unchanged. No P4 run, Engine 2 activation, or production authorization is part of this workflow.
 
-## Full panel-build stage
+## Frozen input artifacts
 
-`f1-wti-weekly-panel-build.yml` reads the previously successful FRED/ALFRED initial-release artifact (`run 46191817127`, artifact `15281384773`) and verifies its report scope, output type 4, contiguous real-time windows, per-file byte counts, SHA-256 values, and observation counts before reuse. This avoids another FRED request and does not require another API-key use.
+- FRED/ALFRED initial-release data: run `46196942194`, artifact `15284092334`, `output_type=4`, report SHA-256 `cc699704b4f9c39fd1bfaefff197ca1755c741c950dbfcdac193bb2782bdbf5f`.
+- EIA WPSR archive: run `46224784795`, artifact `15295746412`, source commit `57fb3846bb65a2c9db8cfb5b812d11d3a3275e85`, 776/776 issues read. The inner dataset bundle SHA-256 is `9c2bfdf9efd93a35d23acfed4b0ae16be46ae6eadebcacd89af7e57e7798167e`.
+- The closure workflow verifies the archived manifests, report hashes, every FRED raw file, every EIA archive/page/Table 1/Table 4 digest, and the EIA bundle before processing. It does not make live EIA or FRED requests.
 
-The workflow independently retrieves every EIA WPSR archive issue in the frozen 2012-01-01 through 2026-11-28 issue-date range. The archive index's release-date entry (encoded in the issue URL) is the canonical publication date; page-level date text is preserved as an audit claim and cannot silently override it. The current-week ending date is accepted only when the headers in mandatory Table 1 and Table 4 agree. This handles stale or malformed page headings while remaining fail-closed when the two source tables disagree or either required table is unreadable. Table 1 and Table 4 columns are mapped using each issue's date headers rather than fixed column positions. Table 11 is retained only where published. Raw responses remain in the workflow artifact, not in Git.
+The pinned WTI series currently ends at observation date **2026-09-04**; the DGS10 source reaches **2026-11-25**, and EIA issues reach **2026-11-25** (the requested archive range ends 2026-11-28). The pipeline reports this actual source coverage and does not impute or extend WTI through November. Forward target labels consequently stop when four future WTI weeks are no longer available.
 
-The panel retains source-native dates and availability precision, derives weekly changes only when the prior issue was already public by the current decision cut, and checks all EIA/FRED feature timestamps against each decision. Missing weeks remain missing. Core EIA features and macro features must meet the 95% coverage gate; at least 95% of the indexed EIA issue history must pass schema validation; and at least 250 complete common decision origins are required before model comparison.
+## Stable origin identity and sample treatment
 
-## Model comparison protocol
+Each archived weekly origin is identified by:
 
-When and only when the panel gate passes, the pipeline compares persistence and AR(1) single-series baselines with predeclared EIA, macro, level, weekly-change, and combined ridge-regression feature sets. Every candidate is evaluated on identical rolling out-of-sample decision origins. The first half of OOS predictions is used to select one baseline and one multivariate candidate. The final half is held out for confirmation; it is not used to rank candidates. The advancement gate requires at least 20 OOS origins in each stage and a positive lower 95% moving-block-bootstrap bound (four-week blocks) for MAE improvement on the untouched holdout.
+`SHA256(F1_WTI_ORIGIN_V1|week_end_date|eia_release_date|issue_date)`
 
-This is a predictive comparison, not a formal Granger-causality result. A successful workflow does not activate Engine 2 or authorize production. If source, coverage, schema, or sample gates fail, the report records the blocker and no P4 experiment is run.
+Origins with the same `decision_date` are retained separately and are never split between selection and confirmatory holdout. Duplicate `week_end_date` vintages are retained as distinct origins. Predictions, common-origin checks, chronological ordering, and paired moving-block bootstrap are keyed by `origin_id` and ordered by `decision_date`, `week_end_date`, and `origin_id`.
+
+## Frozen predictors and baselines
+
+No raw EIA level, DGS10 level, or DTWEXBGS feature is used in a candidate model. The only multivariate feature families are:
+
+- `eia_core_changes`: four predeclared one-week changes in commercial crude stocks, Cushing crude stocks, crude refinery inputs, and total products supplied.
+- `macro_core_changes`: `fred_dgs10_delta_1w` and its absolute value, each derived only from DGS10 releases strictly before the decision cut.
+- `core_eia_plus_macro_changes`: the six features above.
+- The paired `AR1_plus_*` versions add `latest_matured_target_lag`.
+
+Single-series baselines are persistence, AR(1), and `AR_recent_rv`, which uses only the latest four weeks of realized WTI variation available before the decision cut.
+
+Ridge regularization is selected from the frozen grid `[1.0, 10.0, 50.0, 200.0]` by a chronological internal validation split inside each matured outer-training window. OOS and confirmatory holdout observations are never used for alpha selection.
+
+## One-shot decision rule
+
+The first approximately half of common OOS origins is selection; the remainder is untouched confirmatory holdout. Splits occur only between `decision_date` groups. A multivariate candidate advances only when it beats the strongest of the three single-series baselines in selection and the paired four-week moving-block-bootstrap `CI95 lower bound` for MAE improvement is strictly greater than zero on the confirmatory holdout.
+
+The workflow runs once after code and regression tests pass. It uploads `f1_wti_pipeline_report.json`, the data bundle, panel build audit, rolling OOS results, and checksums. A final `NO_CONFIRMED_MULTIVARIATE_OOS_GAIN` decision closes the WTI path: no further tuning or rerun is allowed. This result does not launch P4 or Engine 2.
 
 ## Replay
 
-After downloading the pinned source-intake artifact into `artifacts/fred_source_cache`:
-
-```bash
-python research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_pipeline.py \
-  --start-date 2012-01-01 \
-  --end-date 2026-11-28 \
-  --fred-cache-dir artifacts/fred_source_cache \
-  --output artifacts/f1_wti_panel_pipeline \
-  --workers 4
-```
-
-Every run records the GitHub run ID, commit SHA, artifact SHA-256, raw-source SHA-256 digests, and replay command.
+The final GitHub Actions artifact includes the exact replay command, `run_id`, commit SHA, data bundle SHA-256, source artifact IDs/digests, panel and OOS counts, all selection/holdout MAE and RMSE values, and the paired bootstrap confidence interval.

@@ -1,5 +1,0 @@
-{
-  "status": "BLOCKED_EIA_SOURCE_HISTORY_INCOMPLETE",
-  "common_complete_decision_points": 6,
-  "reason": "The complete EIA archive range did not pass; diagnostic panel rows are not admissible for model selection."
-}

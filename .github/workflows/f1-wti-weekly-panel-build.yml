@@ -1,14 +1,14 @@
-name: CHAOS F1 WTI Weekly Panel and Rolling OOS
+name: CHAOS F1 WTI Weekly Panel and One-Shot Closure v2
 
 on:
   push:
     branches:
-      - feat/f1-wti-weekly-market-pressure-v1
+      - experiment/f1-wti-weekly-closure-v2
     paths:
       - .github/workflows/f1-wti-weekly-panel-build.yml
       - research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_implementation.tar.xz
-      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_eia_pipeline.patch
-      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_eia_tests.patch
+      - research_pilots/wti_weekly_market_pressure_v1/f1_wti_closure_v2.patch.gz
+      - research_pilots/wti_weekly_market_pressure_v1/test_f1_wti_closure_v2.patch.gz
       - research_pilots/wti_weekly_market_pressure_v1/F1_TARGET_CONTRACT_V1.json
       - research_pilots/wti_weekly_market_pressure_v1/SOURCE_INTAKE_CONTRACT_V1.json
 
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: chaos-f1-wti-panel-build
+  group: chaos-f1-wti-weekly-closure-v2
   cancel-in-progress: false
 
 jobs:
@@ -26,36 +26,53 @@ jobs:
     timeout-minutes: 180
     env:
       PYTHONUNBUFFERED: "1"
-      F1_FRED_CACHE_DIR: artifacts/fred_source_cache/chaos-f1-wti-source-intake-46196942194-1
+      F1_FRED_SOURCE_RUN_ID: "46196942194"
+      F1_FRED_SOURCE_ARTIFACT_ID: "15284092334"
+      F1_FRED_SOURCE_ARTIFACT_NAME: "chaos-f1-wti-source-intake-46196942194-1"
+      F1_FRED_SOURCE_ARTIFACT_SHA256: "a44a51bbef0024fe3456648df15bbf59c6794181a9db7a054a86dc428bec99df"
+      F1_EIA_SOURCE_RUN_ID: "46224784795"
+      F1_EIA_SOURCE_ARTIFACT_ID: "15295746412"
+      F1_EIA_SOURCE_ARTIFACT_SHA256: "defc27ac9d151ecd3f72b03c70b473e95d249d34b309ca6b8755fb9cf7c93cc1"
+      F1_EIA_DATASET_BUNDLE_SHA256: "9c2bfdf9efd93a35d23acfed4b0ae16be46ae6eadebcacd89af7e57e7798167e"
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout isolated closure branch
+        uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - uses: actions/setup-python@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Extract and verify pinned panel implementation
+
+      - name: Extract source and apply the clean closure patches
+        shell: bash
         run: |
           set -euo pipefail
           root=research_pilots/wti_weekly_market_pressure_v1
-          echo "194497293d78d99bb89eaf6e0ce9ea3e2d5c00811f02ca52a2185fe7b1ed510c  $root/f1_wti_panel_implementation.tar.xz" | sha256sum --check --status
+          echo "194497293d78d99bb89eaf6e0ce9ea3e2d5c00811f02ca52a2185fe7b1ed510c  $root/f1_wti_panel_implementation.tar.xz" | sha256sum --check
+          echo "2c6580f2e90cda8f7ab774dcc3ff6e41ecc7f6d0e136a34dc1d767b88ef5c468  $root/f1_wti_closure_v2.patch.gz" | sha256sum --check
+          echo "9f98b9bc7aee18c38e7f294b8ac0c9979d4f7b4fa454b317d4f729c0b63208e7  $root/test_f1_wti_closure_v2.patch.gz" | sha256sum --check
           tar -xJf "$root/f1_wti_panel_implementation.tar.xz" -C "$root"
-          echo "1b614baff19f61902c355af5f37ff70bed24240cc7ac14f25b8b59b9c53eb17f  $root/f1_wti_eia_pipeline.patch" | sha256sum --check --status
-          echo "25063049164cf00b37b394d80f69067726e5665bceba94a0b25771617797425b  $root/f1_wti_eia_tests.patch" | sha256sum --check --status
-          (cd "$root" && git apply --check f1_wti_eia_pipeline.patch && git apply -p1 f1_wti_eia_pipeline.patch)
-          (cd "$root" && git apply --check f1_wti_eia_tests.patch && git apply -p1 f1_wti_eia_tests.patch)
-          echo "85a094938f5da5fece589ebe06c97bade5578771c60cf58036aa137c9c252b40  $root/f1_wti_panel_pipeline.py" | sha256sum --check --status
-          echo "8dc5b6735cbf1639d6175c86fcbd6338036969245b33a76a42486fa514f4dc09  $root/test_f1_wti_panel_pipeline.py" | sha256sum --check --status
-          echo "PANEL_IMPLEMENTATION_SHA256_VERIFIED"
-      - name: Compile, lint contracts, and run unit tests
+          gzip -dc "$root/f1_wti_closure_v2.patch.gz" > /tmp/f1_wti_closure_v2.patch
+          gzip -dc "$root/test_f1_wti_closure_v2.patch.gz" > /tmp/test_f1_wti_closure_v2.patch
+          git apply --check /tmp/f1_wti_closure_v2.patch
+          git apply /tmp/f1_wti_closure_v2.patch
+          git apply --check /tmp/test_f1_wti_closure_v2.patch
+          git apply /tmp/test_f1_wti_closure_v2.patch
+          echo "F1_WTI_CLOSURE_PATCHES_APPLIED"
+
+      - name: Compile contracts and run unit plus no-lookahead regressions
+        shell: bash
         run: |
           set -euo pipefail
           root=research_pilots/wti_weekly_market_pressure_v1
-          python -m py_compile "$root/f1_wti_panel_pipeline.py"
+          python -m py_compile "$root/f1_wti_panel_pipeline.py" "$root/test_f1_wti_panel_pipeline.py"
           python -m json.tool "$root/F1_TARGET_CONTRACT_V1.json" >/dev/null
           python -m json.tool "$root/SOURCE_INTAKE_CONTRACT_V1.json" >/dev/null
           python -m unittest discover -s "$root" -p 'test_f1_wti_*.py' -v
-      - name: Download pinned successful FRED and ALFRED initial-release artifact
+
+      - name: Download pinned FRED and ALFRED initial-release artifact
         uses: actions/download-artifact@v4
         with:
           artifact-ids: 15284092334
@@ -63,75 +80,150 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: 46196942194
-      - name: Verify source artifact provenance, EIA index count, and FRED raw files
+
+      - name: Download pinned full EIA 776-issue artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15295746412
+          path: artifacts/eia_source_cache
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46224784795
+
+      - name: Verify pinned source provenance and extract the EIA cache
+        shell: bash
         run: |
           set -euo pipefail
           python - <<'PYCODE'
           import hashlib
           import json
+          import os
+          import zipfile
           from datetime import date, timedelta
           from pathlib import Path
-          import os
 
-          # download-artifact@v4 extracts the selected artifact under a child
-          # directory named after the artifact, preserving the ZIP internal layout.
-          root = Path(os.environ["F1_FRED_CACHE_DIR"])
-          report_path = root / "source_intake_report.json"
-          raw_root = root / "raw"
-          if not report_path.is_file() or not raw_root.is_dir():
-              raise SystemExit("PINNED_SOURCE_ARTIFACT_LAYOUT_INVALID")
-          report = json.loads(report_path.read_text(encoding="utf-8"))
-          if report.get("status") != "SOURCE_PREFLIGHT_COMPLETE":
-              raise SystemExit("PINNED_SOURCE_PREFLIGHT_NOT_COMPLETE")
-          scope = report.get("scope", {})
-          if scope.get("start_date") != "2012-01-01" or scope.get("end_date") != "2026-11-28":
-              raise SystemExit("PINNED_SOURCE_DATE_SCOPE_MISMATCH")
-          eia = report.get("sources", {}).get("eia_wpsr", {})
-          if eia.get("issue_count_in_range") != 776 or eia.get("sampled_issue_count") != 16:
-              raise SystemExit("PINNED_EIA_ARCHIVE_INDEX_COUNT_MISMATCH")
-          fred = report.get("sources", {}).get("fred_alfred", {})
-          if fred.get("status") != "READ":
+          def sha256(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          # Locate the FRED artifact root without assuming the action's extraction layout.
+          fred_reports = list(Path("artifacts/fred_source_cache").rglob("source_intake_report.json"))
+          if len(fred_reports) != 1:
+              raise SystemExit(f"PINNED_FRED_REPORT_COUNT_INVALID:{len(fred_reports)}")
+          fred_root = fred_reports[0].parent
+          if sha256(fred_reports[0]) != "cc699704b4f9c39fd1bfaefff197ca1755c741c950dbfcdac193bb2782bdbf5f":
+              raise SystemExit("PINNED_FRED_SOURCE_REPORT_SHA256_MISMATCH")
+          fred_report = json.loads(fred_reports[0].read_text(encoding="utf-8"))
+          if fred_report.get("status") != "SOURCE_PREFLIGHT_COMPLETE":
               raise SystemExit("PINNED_FRED_PREFLIGHT_NOT_COMPLETE")
-          expected_counts = {"DGS10": 3725, "DTWEXBGS": 1950, "WCOILWTICO": 763}
+          scope = fred_report.get("scope", {})
+          if scope.get("start_date") != "2012-01-01" or scope.get("end_date") != "2026-11-28":
+              raise SystemExit("PINNED_FRED_DATE_SCOPE_MISMATCH")
+          fred = fred_report.get("sources", {}).get("fred_alfred", {})
+          if fred.get("status") != "READ":
+              raise SystemExit("PINNED_FRED_HISTORY_NOT_READ")
+          expected_counts = {"WCOILWTICO": 763, "DGS10": 3725}
           for series_id, expected_count in expected_counts.items():
-              series = fred.get("series", {}).get(series_id, {})
-              if series.get("status") != "READ" or series.get("output_type") != 4:
+              meta = fred.get("series", {}).get(series_id, {})
+              if meta.get("status") != "READ" or meta.get("output_type") != 4:
                   raise SystemExit(f"FRED_INITIAL_RELEASE_HISTORY_INVALID:{series_id}")
-              if series.get("observation_count") != expected_count:
+              if meta.get("observation_count") != expected_count:
                   raise SystemExit(f"FRED_OBSERVATION_COUNT_MISMATCH:{series_id}")
-              raw_files = series.get("raw_files")
+              raw_files = meta.get("raw_files")
               if not isinstance(raw_files, list) or not raw_files:
                   raise SystemExit(f"FRED_RAW_FILE_MANIFEST_MISSING:{series_id}")
               windows = []
-              for meta in raw_files:
-                  rel = Path(str(meta.get("path", "")))
+              for item in raw_files:
+                  rel = Path(str(item.get("path", "")))
                   if not rel.parts or rel.parts[0] != "fred_alfred" or ".." in rel.parts:
                       raise SystemExit(f"FRED_RAW_PATH_REJECTED:{series_id}")
-                  source = raw_root / rel
+                  source = fred_root / "raw" / rel
                   if not source.is_file():
                       raise SystemExit(f"FRED_RAW_FILE_MISSING:{series_id}:{rel.name}")
-                  body = source.read_bytes()
-                  if len(body) != meta.get("size_bytes") or hashlib.sha256(body).hexdigest() != meta.get("sha256"):
+                  if source.stat().st_size != item.get("size_bytes") or sha256(source) != item.get("sha256"):
                       raise SystemExit(f"FRED_RAW_FILE_HASH_MISMATCH:{series_id}:{rel.name}")
-                  payload = json.loads(body.decode("utf-8"))
+                  payload = json.loads(source.read_text(encoding="utf-8"))
                   if str(payload.get("output_type")) != "4":
                       raise SystemExit(f"FRED_OUTPUT_TYPE_MISMATCH:{series_id}:{rel.name}")
-                  windows.append((date.fromisoformat(meta["realtime_start"]), date.fromisoformat(meta["realtime_end"])))
+                  windows.append((date.fromisoformat(item["realtime_start"]), date.fromisoformat(item["realtime_end"])))
               windows.sort()
               if windows[0][0] != date(2012, 1, 1) or windows[-1][1] != date(2026, 11, 28):
                   raise SystemExit(f"FRED_VINTAGE_RANGE_INCOMPLETE:{series_id}")
               for previous, current in zip(windows, windows[1:]):
                   if previous[1] + timedelta(days=1) != current[0]:
                       raise SystemExit(f"FRED_VINTAGE_WINDOWS_NOT_CONTIGUOUS:{series_id}")
-          print("PINNED_SOURCE_ARTIFACT_VERIFIED")
-          print("EIA_ARCHIVE_INDEX_ISSUES=776; PREFLIGHT_SAMPLES=16")
-          print("FRED_ALFRED_INITIAL_RELEASE_SERIES=3; OUTPUT_TYPE=4; RAW_HASHES=PASS")
+          if "DTWEXBGS" in fred.get("series", {}):
+              # The artifact may carry this series for provenance, but it must not enter the v2 pipeline.
+              print("DTWEXBGS_PRESENT_IN_SOURCE_ARTIFACT_BUT_EXCLUDED_FROM_V2_INPUTS")
+
+          # Verify the complete published EIA artifact manifest before using its bundled cache.
+          bundle_files = list(Path("artifacts/eia_source_cache").rglob("f1_wti_dataset_bundle.zip"))
+          if len(bundle_files) != 1:
+              raise SystemExit(f"PINNED_EIA_BUNDLE_COUNT_INVALID:{len(bundle_files)}")
+          eia_root = bundle_files[0].parent
+          required_outer = ["SHA256SUMS.txt", "run_manifest.json", "eia_collection_report.json", "f1_wti_pipeline_report.json"]
+          if any(not (eia_root / name).is_file() for name in required_outer):
+              raise SystemExit("PINNED_EIA_OUTER_ARTIFACT_LAYOUT_INVALID")
+          for line in (eia_root / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              expected, relative = line.split("  ", 1)
+              target = eia_root / relative
+              if not target.is_file() or sha256(target) != expected:
+                  raise SystemExit(f"PINNED_EIA_OUTER_FILE_HASH_MISMATCH:{relative}")
+          manifest = json.loads((eia_root / "run_manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("run_id") != "46224784795" or manifest.get("commit_sha") != "57fb3846bb65a2c9db8cfb5b812d11d3a3275e85":
+              raise SystemExit("PINNED_EIA_RUN_PROVENANCE_MISMATCH")
+          if manifest.get("artifact_bundle_sha256") != os.environ["F1_EIA_DATASET_BUNDLE_SHA256"]:
+              raise SystemExit("PINNED_EIA_MANIFEST_BUNDLE_HASH_MISMATCH")
+          if sha256(bundle_files[0]) != os.environ["F1_EIA_DATASET_BUNDLE_SHA256"]:
+              raise SystemExit("PINNED_EIA_DATASET_BUNDLE_SHA256_MISMATCH")
+          old_pipeline_report = json.loads((eia_root / "f1_wti_pipeline_report.json").read_text(encoding="utf-8"))
+          if old_pipeline_report.get("status") != "PIPELINE_COMPLETED" or old_pipeline_report.get("run_id") != "46224784795":
+              raise SystemExit("PINNED_EIA_PRIOR_RUN_NOT_COMPLETE")
+          if old_pipeline_report.get("commit_sha") != "57fb3846bb65a2c9db8cfb5b812d11d3a3275e85":
+              raise SystemExit("PINNED_EIA_PRIOR_COMMIT_MISMATCH")
+          if manifest.get("pipeline_report_sha256") != sha256(eia_root / "f1_wti_pipeline_report.json"):
+              raise SystemExit("PINNED_EIA_PRIOR_REPORT_SHA256_MISMATCH")
+          eia_report_path = eia_root / "eia_collection_report.json"
+          if sha256(eia_report_path) != "f80af16dc376ed27da8e8bc9c5bd7f83ee18f7890b3d8ef54ce0db0e254283c0":
+              raise SystemExit("PINNED_EIA_COLLECTION_REPORT_SHA256_MISMATCH")
+          eia_report = json.loads(eia_report_path.read_text(encoding="utf-8"))
+          if eia_report.get("status") != "READ" or eia_report.get("issue_count_in_range") != 776:
+              raise SystemExit("PINNED_EIA_ARCHIVE_INDEX_COUNT_MISMATCH")
+          if eia_report.get("required_issue_count_read") != 776 or len(eia_report.get("issues", [])) != 776:
+              raise SystemExit("PINNED_EIA_ISSUE_HISTORY_INCOMPLETE")
+          if eia_report.get("issue_failures"):
+              raise SystemExit("PINNED_EIA_ISSUE_FAILURES_PRESENT")
+
+          # Extract the already-pinned inner dataset bundle; no live EIA or FRED fetch is made.
+          verified = Path("artifacts/eia_source_cache/verified")
+          verified.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(bundle_files[0]) as archive:
+              bad_member = archive.testzip()
+              if bad_member is not None:
+                  raise SystemExit(f"PINNED_EIA_DATASET_ZIP_CORRUPT:{bad_member}")
+              archive.extractall(verified)
+          extracted_report = verified / "eia_collection_report.json"
+          if not extracted_report.is_file() or sha256(extracted_report) != sha256(eia_report_path):
+              raise SystemExit("PINNED_EIA_EXTRACTED_REPORT_MISMATCH")
+          print("PINNED_FRED_ARTIFACT_VERIFIED: WCOILWTICO=763; DGS10=3725; OUTPUT_TYPE=4")
+          print("PINNED_EIA_ARTIFACT_VERIFIED: 776/776 issues; outer checksums and inner bundle SHA-256 passed")
+          print(f"F1_FRED_CACHE_DIR={fred_root}", file=open(os.environ["GITHUB_ENV"], "a", encoding="utf-8"))
+          print(f"F1_EIA_CACHE_DIR={verified}", file=open(os.environ["GITHUB_ENV"], "a", encoding="utf-8"))
           PYCODE
-      - name: Collect full EIA history, build point-in-time panel, audit no-lookahead, and compare rolling OOS models
+
+      - name: Build point-in-time panel and run the single frozen OOS comparison
         env:
           F1_FRED_SOURCE_RUN_ID: "46196942194"
           F1_FRED_SOURCE_ARTIFACT_ID: "15284092334"
           F1_FRED_SOURCE_ARTIFACT_NAME: "chaos-f1-wti-source-intake-46196942194-1"
+          F1_FRED_SOURCE_ARTIFACT_SHA256: "a44a51bbef0024fe3456648df15bbf59c6794181a9db7a054a86dc428bec99df"
+          F1_EIA_SOURCE_RUN_ID: "46224784795"
+          F1_EIA_SOURCE_ARTIFACT_ID: "15295746412"
+          F1_EIA_SOURCE_ARTIFACT_SHA256: "defc27ac9d151ecd3f72b03c70b473e95d249d34b309ca6b8755fb9cf7c93cc1"
+          F1_EIA_DATASET_BUNDLE_SHA256: "9c2bfdf9efd93a35d23acfed4b0ae16be46ae6eadebcacd89af7e57e7798167e"
         run: |
           set -euo pipefail
           python research_pilots/wti_weekly_market_pressure_v1/f1_wti_panel_pipeline.py \
@@ -139,13 +231,78 @@ jobs:
             --end-date 2026-11-28 \
             --expected-eia-issues 776 \
             --fred-cache-dir "${F1_FRED_CACHE_DIR}" \
+            --eia-cache-dir "${F1_EIA_CACHE_DIR}" \
             --output artifacts/f1_wti_panel_pipeline \
             --workers 4
-      - name: Upload full panel, raw source evidence, PIT audits, and OOS comparison
+
+      - name: Enforce closure gates and print the final metric table
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          report=artifacts/f1_wti_panel_pipeline/f1_wti_pipeline_report.json
+          if [[ ! -s "$report" ]]; then
+            echo "FINAL_REPORT_MISSING" >&2
+            exit 1
+          fi
+          python - <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+          p = Path("artifacts/f1_wti_panel_pipeline/f1_wti_pipeline_report.json")
+          report = json.loads(p.read_text(encoding="utf-8"))
+          if report.get("run_id") != os.environ.get("GITHUB_RUN_ID"):
+              raise SystemExit("FINAL_RUN_ID_MISMATCH")
+          if report.get("commit_sha") != os.environ.get("GITHUB_SHA"):
+              raise SystemExit("FINAL_COMMIT_SHA_MISMATCH")
+          if report.get("status") != "PIPELINE_COMPLETED" or report.get("model_comparison_executed") is not True:
+              raise SystemExit("FINAL_PIPELINE_OR_MODEL_GATE_NOT_COMPLETED")
+          if report.get("p4_executed") is not False or report.get("engine2_activated") is not False:
+              raise SystemExit("FORBIDDEN_P4_OR_ENGINE2_EXECUTION_FLAG")
+          panel = report.get("panel", {})
+          exp = report.get("experiments", {})
+          if panel.get("origin_id_count") != panel.get("panel_origin_rows"):
+              raise SystemExit("ORIGIN_ID_COUNT_MISMATCH")
+          if panel.get("eligible_complete_decision_points", 0) < 700:
+              raise SystemExit("COMPLETE_MODEL_ORIGIN_COUNT_BELOW_CLOSURE_FLOOR")
+          if exp.get("status") != "COMPLETED" or exp.get("common_oos_origins", 0) < 200:
+              raise SystemExit("COMMON_OOS_ORIGIN_GATE_FAILED")
+          if exp.get("selection_oos_origins", 0) < 100 or exp.get("confirmatory_oos_origins", 0) < 100:
+              raise SystemExit("SELECTION_OR_CONFIRMATORY_SAMPLE_TOO_SMALL")
+          if exp.get("decision") not in {"NO_CONFIRMED_MULTIVARIATE_OOS_GAIN", "MULTIVARIATE_ADDS_OOS_VALUE"}:
+              raise SystemExit("UNKNOWN_FINAL_DECISION")
+          print("ONE_SHOT_CLOSURE_REPORT_VERIFIED")
+          print(json.dumps({
+              "run_id": report["run_id"],
+              "commit_sha": report["commit_sha"],
+              "artifact_bundle_sha256": report.get("artifact_bundle_sha256"),
+              "panel_origin_rows": panel.get("panel_origin_rows"),
+              "origin_id_count": panel.get("origin_id_count"),
+              "decision_date_collision_groups": panel.get("decision_date_collision_groups"),
+              "decision_date_collision_origin_rows": panel.get("decision_date_collision_origin_rows"),
+              "duplicate_week_end_dates_retained": panel.get("duplicate_week_end_dates_retained"),
+              "eligible_complete_decision_points": panel.get("eligible_complete_decision_points"),
+              "common_oos_origins": exp.get("common_oos_origins"),
+              "selection_oos_origins": exp.get("selection_oos_origins"),
+              "confirmatory_oos_origins": exp.get("confirmatory_oos_origins"),
+              "selected_single_series_baseline": exp.get("selected_single_series_baseline"),
+              "selected_multivariate_candidate": exp.get("selected_multivariate_candidate"),
+              "selection_oos_metrics": exp.get("selection_oos_metrics"),
+              "confirmatory_holdout_metrics": exp.get("confirmatory_holdout_metrics"),
+              "paired_moving_block_bootstrap": exp.get("paired_moving_block_bootstrap"),
+              "decision": exp.get("decision"),
+              "p4_executed": report.get("p4_executed"),
+              "engine2_activated": report.get("engine2_activated")
+          }, ensure_ascii=False, indent=2))
+          if exp["decision"] == "NO_CONFIRMED_MULTIVARIATE_OOS_GAIN":
+              print("WTI_CLOSURE_FINAL: no further tuning or rerun is permitted on this path.")
+          PYCODE
+
+      - name: Upload final panel, provenance, no-lookahead audits, and closure report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: chaos-f1-wti-panel-${{ github.run_id }}-${{ github.run_attempt }}
+          name: chaos-f1-wti-weekly-closure-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/f1_wti_panel_pipeline/
           retention-days: 90
-          if-no-files-found: warn
+          if-no-files-found: error
